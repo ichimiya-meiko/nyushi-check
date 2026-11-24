@@ -1,5 +1,5 @@
 /*
- * 入試問題チェック 動作確認スクリプト（v12 用。サーバー（GAS）は v8）
+ * 入試問題チェック 動作確認スクリプト（v13 用。サーバー（GAS）は v9）
  *
  * 使い方
  *   1. Chrome で入試問題チェックを開き、ログインする（教室長でも、テスト生徒 T01 でもよい）。
@@ -22,6 +22,8 @@
  *   ・v4：本冊（241問・21単元・レベル ◎85 ○63 △44 ▲49・小問468）がそろっているか。1番の問題と答え・解説の画像がとどくか
  *   ・v6：全国精選2025 本冊・公立編（229問・21単元・レベル ◎65 ○76 △38 ▲50・小問451）がそろっているか。229番の画像がとどくか
  *   ・v5：本冊の1単元ぶん（26〜30番）の画像が、理由つきで全部とどくか（とどかない問題があれば、その理由を出す）
+ *   ・v13：県模試2025 第4回（国語5・数学6・英語5・理科7・社会6 の大問、小問198）。教科ごとの満点（50点。理科は小問の合計55で、5〜7から2題）、
+ *         自分で判定する小問、解答用紙6枚、英語のリスニングページと放送文。国語の教科があるか。本番の記録（getResults の exams）が読めるか
  *   ・v12：社会 全国精選2025 本冊・公立編（135問・19単元・小問263・レベルなし）。1番と135番の問題・答えと解説の画像がとどくか。差しかえた画像（数学2025 195番・3β 45番）がとどくか
  *   ・v11：理科 全国精選2025 本冊・公立編（136問・14単元・小問394・レベルなし・A問題/B問題）。1番と136番の問題・答えと解説の画像がとどくか
  *   ・v10：講習テキスト 英語マスター3β（354問・24課・小問1446・10段階のレベル・ポイントと資料の画像20）。英語の並びが 3β → 全国精選2024 → 全国精選2023 か
@@ -43,7 +45,7 @@
     if (typeof S === 'undefined' || typeof api !== 'function') { console.error('入試問題チェックの画面で実行してください。'); return; }
     if (!S.auth) { console.error('先にログインしてください。'); return; }
     const role = S.auth.role;
-    add('画面の版', VERSION === 12, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
+    add('画面の版', VERSION === 13, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
     const saved = lsGet(LOGIN_KEY) || {};
     add('ログインを覚えている', !!(saved.auth && saved.auth.token && saved.classCode), saved.auth && saved.auth.token ? '次から自動で入ります' : 'この端末には覚えていません');
 
@@ -90,7 +92,7 @@
 
     /* v7：教科と英語 */
     const subj = [...new Set(list.materials.map(m => m.subject || '数学'))];
-    add('教科', ['数学', '英語', '理科', '社会'].every(x => subj.includes(x)), `${subj.join('・')}（数学・英語・理科・社会があれば OK）`);
+    add('教科', ['数学', '英語', '理科', '社会', '国語'].every(x => subj.includes(x)), `${subj.join('・')}（数学・英語・理科・社会・国語があれば OK）`);
     const en = list.problems.filter(p => p.mat === 'ZE24' && p.sec === 'H');
     const enSub = en.reduce((a, p) => a + (p.sub || 1), 0), enLv = en.filter(p => p.level).length, enAu = en.filter(p => p.audio).length;
     add('英語 全国精選2024 本冊', en.length === 107 && new Set(en.map(p => p.unit)).size === 23 && enSub === 292 && enLv === 0 && enAu === 14,
@@ -175,6 +177,33 @@
       } catch (e) { add('社会 1番・135番と差しかえた画像', false, e.message); }
     }
 
+    /* v13：県模試2025 第4回 */
+    const km = list.problems.filter(p => p.mat === 'KM25');
+    const kmSec = k => km.filter(p => p.sec === '4' + k), kmPts = k => kmSec(k).reduce((a, p) => a + (p.subPts || []).reduce((x, y) => x + y, 0), 0);
+    const kmWant = { K: [5, 34, 50], S: [6, 32, 50], E: [5, 31, 50], R: [7, 55, 55], C: [6, 46, 50] };
+    add('県模試2025 第4回', Object.keys(kmWant).every(k => kmSec(k).length === kmWant[k][0] && kmSec(k).reduce((a, p) => a + p.sub, 0) === kmWant[k][1] && kmPts(k) === kmWant[k][2]) && km.filter(p => p.sel).length === 3,
+      Object.keys(kmWant).map(k => `${k} ${kmSec(k).length}問・小問${kmSec(k).reduce((a, p) => a + p.sub, 0)}・${kmPts(k)}点`).join(' ／ ') + `・選択 ${km.filter(p => p.sel).length}（理科は 5〜7 から2題で50点）`);
+    const kmMats = list.materials.filter(m => m.mat === 'KM25');
+    add('県模試の教科', kmMats.map(m => m.subject).sort().join() === ['国語', '数学', '英語', '理科', '社会'].sort().join(), kmMats.map(m => `${m.sec}:${m.subject}`).join(' ') + `・${kmMats[0] ? kmMats[0].secName + '・' + kmMats[0].source : ''}`);
+    const ks = (list.matImages || []).filter(x => x.mat === 'KM25' && x.kind === '解答用紙');
+    add('県模試の解答用紙', ks.length === 6, `${ks.length} 枚（国語・数学・英語・社会 各1、理科 2 で 6）`);
+    const ke = km.find(p => p.id === 'KM25-4E-001');
+    add('県模試 英語のリスニング', !!ke && ke.audio === 'https://www.kumazemi.jp/kenmoshi/', ke ? ke.audio || 'ページなし' : '問題がありません');
+    if (km.length) {
+      t = t0();
+      try {
+        const ids = ['KM25-4K-002', 'KM25-4E-001'];
+        ids.forEach(id => { if (!IMG.get(id)) IMGERR.delete(id); });
+        await loadImages(ids); const a = await api('getAnswers', { ids });
+        const j = await api('getMatImage', { mat: 'KM25', sec: '4R', kind: '解答用紙', no: 2 });
+        const e1 = a.answers.find(x => x.id === 'KM25-4E-001') || {};
+        add('県模試の画像', ids.every(id => IMG.get(id)) && a.answers.every(x => x.kaisetsu) && !!e1.daihon && !!j.image, `国語2・英語1の問題 ${ids.filter(id => IMG.get(id)).length}/2・答え ${a.answers.filter(x => x.kaisetsu).length}/2・放送文 ${e1.daihon ? 'あり' : 'なし'}・理科の解答用紙2 ${j.image ? 'あり' : 'なし'}（${ms(t)} ms）`);
+      } catch (e) { add('県模試の画像', false, e.message); }
+    }
+    if (role === 'student') {
+      try { const r = await api('getResults'); add('本番の記録', Array.isArray(r.exams), `この生徒の本番の記録 ${Array.isArray(r.exams) ? r.exams.length + ' 回' : '返ってきません（GAS が v9 か確かめてください）'}`); } catch (e) { add('本番の記録', false, e.message); }
+    }
+
     const u3 = h.filter(p => p.no >= 26 && p.no <= 30).map(p => p.id);
     if (u3.length) {
       u3.forEach(id => { if (!IMG.get(id)) IMGERR.delete(id); });
@@ -220,7 +249,7 @@
       t = t0();
       const a = await api('adminProblems');
       const c = f => a.problems.filter(f).length;
-      add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135, `（416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 = 1728 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
+      add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 + 29, `（これまでの 1728 ＋ 県模試 29 ＝ 1757 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
       add('英語の台本・マーク', c(p => p.hasDaihon) === 27 && c(p => p.mat === 'ZE24' && p.mark) === 43 && c(p => p.mat === 'ZE23' && p.mark) === 66, `台本の画像 ${c(p => p.hasDaihon)}（14 + 13 = 27）／マークのある問題 2024 ${c(p => p.mat === 'ZE24' && p.mark)}（43）・2023 ${c(p => p.mat === 'ZE23' && p.mark)}（66）`);
       try { t = t0(); const st = await api('adminStudents'); add('生徒の様子', true, `${st.students.length} 人（${ms(t)} ms）`); } catch (e) { add('生徒の様子', false, e.message); }
       add('試作の行', !a.oldRows, a.oldRows ? `${a.oldRows} 行残っています（resetTrial を実行してください）` : '残っていません');

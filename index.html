@@ -139,6 +139,14 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px;background:var(--pap
 .hrow .no,.qtop .no{font-weight:700;font-size:18px;min-width:34px}
 .subj{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .subj .sl{font-weight:700;min-width:34px}
+.subj .pts{display:block;font-size:11px;color:var(--sub);font-weight:400}
+.subj .fr{display:inline-block;margin-left:2px;font-size:13px}
+.exsel{display:flex;gap:8px;flex-wrap:wrap}
+.exsel .btn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.score{font-size:40px;font-weight:800;line-height:1.1}
+.score small{font-size:18px;color:var(--sub);font-weight:600}
+.tv.over{color:var(--ng)}
+.extb{border-collapse:collapse}.extb td,.extb th{padding:4px 10px;border-bottom:1px solid var(--line);text-align:left}
 .subj .judge{flex:1;min-width:240px}
 .subj .jb{min-height:52px}
 /* v10：10段階のレベル・帯 */
@@ -188,9 +196,9 @@ body.zoomed{overflow:hidden}
 
 <script>
 /* ===== 設定 ===== */
-const VERSION=12;
+const VERSION=13;
 /* この画面が使う GAS の版 */
-const SERVER_VERSION=8;
+const SERVER_VERSION=9;
 /* ↓ GAS を「ウェブアプリ」として公開したときの URL（docs/setup.md 手順7） */
 const API_URL='https://script.google.com/macros/s/AKfycbxXiXnV1qc8DU4svShC-NjX5jsiEN3395ArYjPIDkHmpNRVRd1Jm_PzPwRl6BHVxqck/exec';
 /* 出典（教材シートの出典 → Settings シートの sourceText → これ の順に使う） */
@@ -214,8 +222,17 @@ const MAT_DEFAULT={
  ZE23:{name:'全国精選2023',src:'出典：2023年度用 精選 全国高校入試問題集 英語',subject:'英語'},
  ZE3B:{name:'講習テキスト 英語マスター3β',src:'出典：講習テキスト 英語マスター3β（明光義塾）',subject:'英語'},
  ZR25:{name:'全国精選2025',src:'出典：2025年度用 精選 全国高校入試問題集 理科',subject:'理科'},
- ZC25:{name:'全国精選2025',src:'出典：2025年度用 精選 全国高校入試問題集 社会',subject:'社会'}
+ ZC25:{name:'全国精選2025',src:'出典：2025年度用 精選 全国高校入試問題集 社会',subject:'社会'},
+ KM25:{name:'県模試2025',src:'出典：2025年度 第4回 県模試（県模試事務局）'}
 };
+/* v13：県模試（KM25-4K-001 の「4K」＝第4回・国語）。セクションIDの回の数字・教科の記号から、教科・セクション名・出典の見本を作る */
+const KM_SUBJ={K:'国語',S:'数学',E:'英語',R:'理科',C:'社会'};
+const KM_DATE={4:'12月7日'};
+const kmOf=(mat,sec)=>{const m=/^KM(\d{2})$/.exec(mat||''),t=/^(\d{1,2})([KSERC])$/.exec(sec||'');if(!m||!t)return null;return{year:2000+ +m[1],kai:+t[1],subject:KM_SUBJ[t[2]],secName:`第${t[1]}回${KM_DATE[t[1]]?`（${KM_DATE[t[1]]}）`:''}`,src:`出典：${2000+ +m[1]}年度 第${t[1]}回 県模試（県模試事務局）`}};
+/* v13：本番モード（1教科を通して解く時間・秒） */
+const EXAM_SEC=50*60;
+/* v13：リスニングのページ（教材ごと） */
+const LISTEN_NAME={KM25:'県模試のリスニングページ'};
 /* v11：A問題・B問題（単元ごとに、B問題が始まる大問の番号） */
 const AB_START={ZR25:{1:10,2:20,3:30,4:39,5:51,6:62,7:73,8:82,9:91,10:100,11:109,12:118,13:125,14:133}};
 const abOf=p=>{const t=AB_START[p.mat];if(!t||!t[p.unit])return '';return p.no>=t[p.unit]?'B問題':'A問題'};
@@ -273,7 +290,7 @@ const S={
  classCode:'',auth:null,subj:'',zoom:null,matImages:[],lvRange:false,lvAnchor:0,form:{cc:'',role:'student',sid:'',pin:'',apass:''},
  screen:'login',busy:false,error:'',note:'',verWarn:'',saveWarn:'',
  problems:null,materials:[],source:'',results:{},
- mat:'',sec:'',tab:'pref',tagOpen:'',units:[],levels:{},serverLevels:{},unitOpen:0,lvPick:'',
+ mat:'',sec:'',tab:'pref',tagOpen:'',units:[],levels:{},serverLevels:{},unitOpen:0,lvPick:'',exams:[],
  set:null,
  preview:false,
  adm:admInit()
@@ -297,8 +314,9 @@ const matInfo=()=>S.materials.find(m=>m.mat===S.mat&&m.sec===S.sec)||{matName:S.
 /* 教材の一覧（教科ごと）。教材シートにない問題は、その教材IDの教材として出す */
 function allMats(){
  const out=[];
- [...S.materials].sort((a,b)=>(a.order||0)-(b.order||0)).forEach(m=>{if(!out.find(x=>x.mat===m.mat))out.push({mat:m.mat,matName:m.matName,subject:m.subject||'数学',secs:[]});out.find(x=>x.mat===m.mat).secs.push(m)});
- (S.problems||[]).forEach(p=>{if(!out.find(x=>x.mat===p.mat))out.push({mat:p.mat,matName:p.mat,subject:'数学',secs:[]});const o=out.find(x=>x.mat===p.mat);if(!o.secs.find(s=>s.sec===p.sec))o.secs.push({mat:p.mat,sec:p.sec,secName:p.sec,matName:o.matName,subject:o.subject})});
+ /* v13：同じ教材ID でも、セクションごとに教科がちがってよい（県模試）。教材ID と教科の組で1つの教材にする */
+ [...S.materials].sort((a,b)=>(a.order||0)-(b.order||0)).forEach(m=>{const sj=m.subject||'数学';let o=out.find(x=>x.mat===m.mat&&x.subject===sj);if(!o){o={mat:m.mat,matName:m.matName,subject:sj,secs:[]};out.push(o)}o.secs.push(m)});
+ (S.problems||[]).forEach(p=>{if(out.some(x=>x.secs.some(s=>s.mat===p.mat&&s.sec===p.sec)))return;let o=out.find(x=>x.mat===p.mat);if(!o){o={mat:p.mat,matName:p.mat,subject:'数学',secs:[]};out.push(o)}o.secs.push({mat:p.mat,sec:p.sec,secName:p.sec,matName:o.matName,subject:o.subject})});
  /* 問題がない教材（まだ登録だけ）は出さない */
  return out.map(m=>({...m,secs:m.secs.filter(s=>(S.problems||[]).some(p=>p.mat===s.mat&&p.sec===s.sec))})).filter(m=>m.secs.length);
 }
@@ -324,7 +342,13 @@ const isHonSec=()=>secProblems().some(p=>p.hon);
 /* 大問の記録の単位：小問があれば ZS27-H-075-1, -2 …、なければ大問そのもの */
 const targetsOf=id=>{const p=P(id);return p&&p.hon&&p.sub>1?Array.from({length:p.sub},(_,i)=>`${id}-${i+1}`):[id]};
 const allTargets=ids=>ids.flatMap(id=>activeTargets(id));
-const subLabel=t=>{const m=/-(\d{1,2})$/.exec(t);return m&&P(t.replace(/-\d{1,2}$/,''))?.hon?`(${m[1]})`:''};
+const subLabel=t=>{const m=/-(\d{1,2})$/.exec(t),p=m&&P(t.replace(/-\d{1,2}$/,''));if(!p?.hon)return '';return p.subName?p.subName[+m[1]-1]||`(${m[1]})`:`(${m[1]})`};
+/* v13：小問の番号（1から）・配点・記述（自分で判定） */
+const subIdx=t=>{const m=/-(\d{1,2})$/.exec(t);return m&&P(t.replace(/-\d{1,2}$/,''))?.hon?+m[1]:1};
+const baseOf=t=>{const m=/-(\d{1,2})$/.exec(t);return m&&P(t.replace(/-\d{1,2}$/,''))?.hon?t.replace(/-\d{1,2}$/,''):t};
+const ptsOf=t=>{const p=P(baseOf(t));return p?.subPts?p.subPts[subIdx(t)-1]||0:0};
+const isFree=t=>{const p=P(baseOf(t));return !!p?.free?.includes(subIdx(t))};
+const isExamSec=()=>honIds().some(id=>P(id).subPts);
 /* v10：10段階の教材は、選んだレベルの小問だけに◯△☓をつける */
 const is10=()=>honIds().some(id=>P(id).subLv);
 const myNums=()=>String(myLevels()||'').split(',').map(Number).filter(n=>n>=1&&n<=10);
@@ -404,6 +428,12 @@ async function flush(){
    const sent=new Set(grp.map(r=>r.recordId));
    lsSet(PENDING_KEY,pending().filter(x=>!sent.has(x.recordId)));
   }
+  /* v13：本番の点数 */
+  for(const x of (lsGet(EXAM_KEY)||[]).filter(r=>r.sid===S.auth.studentId)){
+   try{const j=await api('saveExam',{recordId:x.recordId,mat:x.mat,sec:x.sec,score:x.score,full:x.full,seconds:x.seconds,inTime:x.inTime,detail:x.detail,sel:x.sel});if(j.exams)S.exams=j.exams}
+   catch(e){if(e.code==='auth'||e.code==='class'){handleError(e);render();return}if(/通信|返事|混み合/.test(e.message)){S.saveWarn='本番の点数をまだ送れていません。通信がもどると、自動で送ります。';render();setTimeout(flush,15000);return}}
+   lsSet(EXAM_KEY,(lsGet(EXAM_KEY)||[]).filter(r=>r.recordId!==x.recordId));
+  }
   if(S.saveWarn){S.saveWarn='';render()}
  }finally{flushing=false}
 }
@@ -411,7 +441,7 @@ async function flush(){
 /* ===== 問題用紙（セット） ===== */
 function openSet(ids,title,back){
  ids=ids.slice(0,30);if(!ids.length)return;
- S.set={ids,title,back,phase:'solve',sessionId:uuid(),start:0,pausedAt:0,pausedTotal:0,hide:false,judges:{},loading:true,ansLoading:false,err:'',result:null};
+ S.set={ids,title,back,phase:'solve',sessionId:uuid(),start:0,pausedAt:0,pausedTotal:0,hide:false,judges:{},loading:true,ansLoading:false,err:'',result:null,exam:!!back?.exam,examSel:[],timeUp:false};
  S.screen='set';S.error='';S.note='';render();scrollTo(0,0);
  startLoad(S.set);
 }
@@ -426,8 +456,12 @@ function startLoad(set){
 }
 function elapsed(){const s=S.set;if(!s||!s.start)return 0;const now=s.pausedAt||Date.now();return (now-s.start-s.pausedTotal)/1000}
 let tickTimer=null;
-function tick(){clearInterval(tickTimer);tickTimer=setInterval(()=>{const el=document.getElementById('tv');if(!S.set||S.screen!=='set'){clearInterval(tickTimer);return}if(el)el.textContent=S.set.hide?'--:--':mmss(elapsed())},1000)}
-function pauseToggle(){const s=S.set;if(!s||!s.start||s.phase!=='solve')return;if(s.pausedAt){s.pausedTotal+=Date.now()-s.pausedAt;s.pausedAt=0}else s.pausedAt=Date.now();render()}
+/* v13：本番モードは 50分から減っていく（0 をこえたら ＋ で、こえた時間） */
+const timerText=s=>{if(s.hide)return '--:--';if(!s.exam)return mmss(elapsed());const r=EXAM_SEC-elapsed();return r>=0?mmss(r):'＋'+mmss(-r)};
+function tick(){clearInterval(tickTimer);tickTimer=setInterval(()=>{const el=document.getElementById('tv');if(!S.set||S.screen!=='set'){clearInterval(tickTimer);return}
+ if(S.set.exam&&S.set.phase==='solve'&&!S.set.timeUp&&elapsed()>=EXAM_SEC){S.set.timeUp=true;render();return}
+ if(el){el.textContent=timerText(S.set);if(S.set.exam)el.classList.toggle('over',elapsed()>EXAM_SEC)}},1000)}
+function pauseToggle(){const s=S.set;if(!s||!s.start||s.phase!=='solve'||s.exam)return;if(s.pausedAt){s.pausedTotal+=Date.now()-s.pausedAt;s.pausedAt=0}else s.pausedAt=Date.now();render()}
 async function checkAnswers(){
  const s=S.set;if(!s||s.phase!=='solve')return;
  if(!s.pausedAt)s.pausedAt=Date.now();
@@ -438,7 +472,9 @@ async function checkAnswers(){
 function setJudge(id,j){const s=S.set;if(!s||s.phase!=='check'||!JUDGE[j])return;s.judges[id]=s.judges[id]===j?'':j;render()}
 function saveSet(){
  const s=S.set;if(!s||s.phase!=='check')return;
- const all=allTargets(s.ids);
+ const need=examNeed(s);
+ if(s.exam&&need&&s.examSel.length!==need){alert(`選択問題は、解いた ${need} 題を上で押してから記録しよう。`);return}
+ const all=s.exam?examTargets(s):allTargets(s.ids);S.note='';
  const judged=all.filter(id=>s.judges[id]);
  const left=all.length-judged.length;
  if(left&&!confirm(`まだ判定していない問題が ${left} 問あります。判定した ${judged.length} 問だけ記録しますか？\n（判定していない問題は「まだ」のままです）`))return;
@@ -448,7 +484,57 @@ function saveSet(){
   lsSet(PENDING_KEY,pending().concat(judged.map(id=>({recordId:uuid(),sid:S.auth.studentId,problemId:id,judge:s.judges[id],sessionId:s.sessionId,seconds:s.seconds}))));
   flush();
  }
- s.phase='done';s.result={c,n:judged.length};render();scrollTo(0,0);
+ s.phase='done';s.result={c,n:judged.length};
+ if(s.exam){
+  const e=examScore(s),inTime=(s.seconds||0)<=EXAM_SEC,prev=S.exams.filter(x=>x.mat===S.mat&&x.sec===S.sec);
+  const detail=Object.keys(e.per).map(no=>`${no}:${e.per[no].s}/${e.per[no].f}`).join('|'),sel=s.examSel.map(id=>P(id).no).join(',');
+  s.result.exam={...e,inTime,count:prev.length+1,prev};
+  if(!S.preview){
+   const rec={recordId:uuid(),sid:S.auth.studentId,mat:S.mat,sec:S.sec,score:e.sc,full:e.full,seconds:s.seconds||0,inTime,detail,sel};
+   S.exams=S.exams.concat([{mat:S.mat,sec:S.sec,score:e.sc,full:e.full,count:prev.length+1,at:new Date().toISOString(),seconds:s.seconds||0,inTime,detail,sel}]);
+   lsSet(EXAM_KEY,(lsGet(EXAM_KEY)||[]).concat([rec]));flush();
+  }
+ }
+ render();scrollTo(0,0);
+}
+/* ===== v13：本番モード（県模試。1教科を50分で通して解き、小問の配点から点数を出す） ===== */
+const EXAM_KEY='nyushi-check-exam-pending';
+const selNeed=p=>{const m=/(\d+)\s*題/.exec(p?.sel||'');return m?+m[1]:0};
+const examNeed=s=>{const p=s.ids.map(P).find(x=>x?.sel);return p?selNeed(p):0};
+const examChosen=id=>!!S.set?.examSel?.includes(id);
+const examTargets=s=>allTargets(s.ids).filter(t=>{const p=P(baseOf(t));return !(p?.sel&&!s.examSel.includes(p.id))});
+function examScore(s){
+ let sc=0,maybe=0,full=0;const per={};
+ s.ids.forEach(id=>{const p=P(id);if(!p||(p.sel&&!s.examSel.includes(id)))return;
+  targetsOf(id).forEach(t=>{const pt=ptsOf(t),j=s.judges[t];full+=pt;if(j==='◯')sc+=pt;if(j==='◯'||j==='△')maybe+=pt;const o=per[p.no]||(per[p.no]={s:0,f:0,m:0});o.f+=pt;if(j==='◯')o.s+=pt;if(j==='◯'||j==='△')o.m+=pt})});
+ const need=examNeed(s),left=need-s.examSel.length;
+ if(left>0){const sel=s.ids.filter(id=>P(id)?.sel&&!s.examSel.includes(id));full+=left*Math.max(0,...sel.map(id=>(P(id).subPts||[]).reduce((a,b)=>a+b,0)))}
+ return{sc,maybe,full,per};
+}
+function examToggle(id){
+ const s=S.set;if(!s||!s.exam||s.phase!=='check')return;const need=examNeed(s);
+ if(s.examSel.includes(id)){s.examSel=s.examSel.filter(x=>x!==id);targetsOf(id).forEach(t=>delete s.judges[t])}
+ else if(s.examSel.length<need)s.examSel=s.examSel.concat([id]);
+ else{S.note=`選べるのは ${need} 題です。ほかの大問を外してから押そう。`;render();return}
+ S.note='';render();
+}
+function startExam(){
+ if(!confirm(`本番モード（${Math.round(EXAM_SEC/60)}分）を始めます。\n・一時停止はできません。\n・紙に書いて解く人は、先に「解答用紙を開く（印刷用）」から印刷しておこう。\nはじめますか？`))return;
+ const mi=matInfo();openSet(honIds(),`本番モード：${mi.secName}`,{tab:'unit',unitOpen:0,exam:true});
+}
+const examsHere=()=>S.exams.filter(x=>x.mat===S.mat&&x.sec===S.sec);
+const examLine=x=>`${x.count}回目　<b>${x.score}</b> / ${x.full}点　<span class="muted">${esc(String(x.at||'').slice(5,10).replace('-','/'))}・${mmss(x.seconds||0)}${x.inTime?'':'（時間をこえた）'}${x.sel?`・選択 ${esc(x.sel)}`:''}</span>`;
+/* 解答用紙（印刷用）：新しいタブに画像だけを出して印刷する */
+async function printSheet(no){
+ const w=window.open('','_blank');
+ if(w)w.document.write('<!doctype html><meta charset="utf-8"><title>解答用紙</title><body style="font-family:sans-serif">読みこんでいます…</body>');
+ const k=`${S.mat}-${S.sec}-解答用紙-${no}`;
+ try{
+  let u=MATIMG.get(k);if(!u){const j=await api('getMatImage',{mat:S.mat,sec:S.sec,kind:'解答用紙',no});u=await toUrl(j.image);MATIMG.set(k,u)}
+  if(!w){openZoom(u,'解答用紙 '+no);return}
+  const t=`解答用紙 ${matInfo().secName} ${no}`;
+  w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(t)}</title><style>@page{size:A3 landscape;margin:8mm}body{margin:0;font-family:sans-serif}img{width:100%;height:auto;display:block}.bar{padding:8px}@media print{.bar{display:none}}</style></head><body><div class="bar"><button onclick="print()" style="font-size:16px;padding:8px 16px">印刷する</button> A3 横で印刷すると、本番と同じ大きさになります。</div><img src="${u}" alt="${esc(t)}"></body></html>`);w.document.close();
+ }catch(e){if(w)w.close();if(e.code==='auth'||e.code==='class')handleError(e);else S.error=e.message;render()}
 }
 function leaveSet(force){
  const s=S.set;
@@ -490,7 +576,7 @@ async function enter(){
  try{
   if(S.auth.role==='student'){
    const [,r]=await Promise.all([loadList(),api('getResults')]);
-   S.results=r.results||{};S.serverLevels=r.levels||{};
+   S.results=r.results||{};S.serverLevels=r.levels||{};S.exams=r.exams||[];
    /* 新しい端末でも、前に選んだレベルで始められるように（この端末に記録がないときだけ） */
    Object.keys(S.serverLevels).forEach(k=>{if(typeof S.levels[k]!=='string'&&S.serverLevels[k])S.levels[k]=S.serverLevels[k]});
    S.screen='mats';flush();
@@ -526,6 +612,11 @@ function checkHon(){
   const n=i+2,id=String(r[ix('問題ID')]||'').normalize('NFKC').trim().toUpperCase(),unit=+r[ix('単元番号')],uname=(r[ix('単元名')]||'').trim(),level=hasLv?(r[ix('レベル')]||'').trim():'',sub=+r[ix('小問数')];
   const mk=out.hasMark?(r[ix('マーク')]||'').trim():undefined,au=out.hasAudio?(r[ix('音声ページ')]||'').trim():undefined;
   const sl=ix('小問レベル')>=0?(r[ix('小問レベル')]||'').trim():undefined,sp=ix('小問位置')>=0?(r[ix('小問位置')]||'').trim():undefined;
+  /* v13：小問名（|）・小問配点（,）・記述（自分で判定する小問の番号）・選択 */
+  const gv=k=>ix(k)>=0?(r[ix(k)]||'').trim():undefined,sn=gv('小問名'),spt=gv('小問配点'),fr=gv('記述'),sel=gv('選択');
+  if(sn&&sn.split('|').length!==sub)out.errors.push(`${n}行目：小問名「${sn}」は小問の数（${sub}）だけ「|」でつないでください`);
+  if(spt){const v=spt.split(/[,、\s]+/).filter(Boolean).map(Number);if(v.length!==sub||v.some(x=>!(x>=0&&x<=20&&Number.isInteger(x))))out.errors.push(`${n}行目：小問配点「${spt}」は 0〜20 の数を小問の数（${sub}）だけ「,」でつないでください`)}
+  if(fr&&fr.split(/[,、\s]+/).filter(Boolean).map(Number).some(x=>!(x>=1&&x<=sub)))out.errors.push(`${n}行目：記述「${fr}」は 1〜${sub} の小問の番号にしてください`);
   if(sl){const v=sl.split(/[,、\s]+/).filter(Boolean).map(Number);if(v.length!==sub||v.some(x=>!(x>=1&&x<=10&&Number.isInteger(x))))out.errors.push(`${n}行目：小問レベル「${sl}」は 1〜10 の数を小問の数（${sub}）だけ「,」でつないでください`)}
   if(sp){const v=sp.split(/[,、\s]+/).filter(Boolean).map(Number);if(v.length!==sub||v.some(x=>!(x>=0&&x<=1)))out.errors.push(`${n}行目：小問位置「${sp}」は 0〜1 の数を小問の数だけ「,」でつないでください`)}
   const m=/^([A-Z0-9]+)-([A-Z0-9]+)-(\d{3})$/.exec(id);
@@ -536,14 +627,14 @@ function checkHon(){
   if(au&&!/^https:\/\/[^\s"<>]+$/.test(au))out.errors.push(`${n}行目：音声ページは https:// で始まる URL にしてください`);
   if(!(sub>=1&&sub<=20&&Number.isInteger(sub)))out.errors.push(`${n}行目：小問数「${r[ix('小問数')]}」がちがいます（小問がなければ 1）`);
   if(!(unit>=1)||!uname)out.errors.push(`${n}行目：単元番号と単元名を入れてください`);else out.units[unit]=uname;
-  out.items.push({id,unit,level,sub,mark:mk,audio:au,subLv:sl,subPos:sp,mat:m?m[1]:'',sec:m?m[2]:''});
+  out.items.push({id,unit,level,sub,mark:mk,audio:au,subLv:sl,subPos:sp,subName:sn,subPts:spt,free:fr,sel,mat:m?m[1]:'',sec:m?m[2]:''});
  });
  const lvN=out.items.filter(x=>x.level).length;
  if(lvN&&lvN<out.items.length)out.errors.push(`レベルが入っている行（${lvN}）と空の行（${out.items.length-lvN}）がまざっています。レベルは全部の行に入れるか、全部空にしてください。`);
  const ms=[...new Set(out.items.map(x=>x.mat+'-'+x.sec))];if(ms.length>1)out.errors.push('1回に登録できるのは、1つの教材・セクションだけです：'+ms.join('、'));
  /* 教材名・出典の見本を入れる（すでに登録してある教材なら、その名前） */
- const m0=out.items[0]?.mat,d=MAT_DEFAULT[m0],have=S.materials.find(x=>x.mat===m0);
- if(m0){S.adm.hmat=have?.matName||d?.name||m0;if(d)S.adm.hsrc=d.src;S.adm.hsubj=have?.subject||d?.subject||'数学'}
+ const m0=out.items[0]?.mat,s0=out.items[0]?.sec,d=MAT_DEFAULT[m0],have=S.materials.find(x=>x.mat===m0&&x.sec===s0)||S.materials.find(x=>x.mat===m0),km=kmOf(m0,s0);
+ if(m0){S.adm.hmat=have?.matName||d?.name||m0;if(d)S.adm.hsrc=d.src;S.adm.hsubj=(km?km.subject:have?.subject)||d?.subject||'数学';if(km){S.adm.hsrc=km.src;S.adm.hsec=S.materials.find(x=>x.mat===m0&&x.sec===s0)?.secName||km.secName}}
  return out;
 }
 async function saveHon(){
@@ -551,7 +642,7 @@ async function saveHon(){
  S.adm.busy=true;S.adm.msg='';S.adm.err='';render();
  try{
   const j=await api('importHon',{mat:p.items[0].mat,sec:p.items[0].sec,matName:S.adm.hmat.trim(),secName:S.adm.hsec.trim(),source:S.adm.hsrc.trim(),subject:S.adm.hsubj.trim(),
-   units:Object.entries(p.units).map(([no,name])=>({no:+no,name})),items:p.items.map(({id,unit,level,sub,mark,audio,subLv,subPos})=>({id,unit,level,sub,mark,audio,subLv,subPos}))},180000);
+   units:Object.entries(p.units).map(([no,name])=>({no:+no,name})),items:p.items.map(({id,unit,level,sub,mark,audio,subLv,subPos,subName,subPts,free,sel})=>({id,unit,level,sub,mark,audio,subLv,subPos,subName,subPts,free,sel}))},180000);
   S.adm.msg=`保存しました（新しく ${j.added} 問、書きかえ ${j.updated} 問）。`;S.adm.hparsed=null;S.adm.hcsv='';
   await loadAdminList();
  }catch(e){if(e.code==='auth'||e.code==='class')handleError(e);else S.adm.err=e.message}
@@ -687,7 +778,7 @@ function vLogin(){
 }
 
 /* v7：教科を選ぶ（教科が2つ以上あるとき、いちばん初めに出す） */
-const subjIds=sj=>(S.problems||[]).filter(p=>allMats().some(m=>m.mat===p.mat&&m.subject===sj)).flatMap(p=>targetsOf(p.id));
+const subjIds=sj=>(S.problems||[]).filter(p=>allMats().some(m=>m.subject===sj&&m.secs.some(x=>x.mat===p.mat&&x.sec===p.sec))).flatMap(p=>targetsOf(p.id));
 function vSubj(){
  const head=S.preview?`<div class="warn">教室長の確認用の画面です。◯△☓を押しても記録しません。</div>`
   :`<div class="card stack"><h1>こんにちは、${esc(S.auth.name)}さん</h1><div class="muted">教科を選んでください。</div></div>`;
@@ -740,12 +831,24 @@ function vSec(){
 
 function vSet(){
  const s=S.set,mixed=new Set(s.ids.map(id=>P(id)?.pref)).size>1;
- const timer=s.phase==='done'?'':`<div class="timer"><span class="muted">${s.phase==='solve'?(s.pausedAt?'一時停止中':'経過時間'):'かかった時間'}</span><span class="tv" id="tv">${s.hide?'--:--':mmss(elapsed())}</span>
-  ${s.phase==='solve'&&s.start?`<button class="btn small" data-act="pause">${s.pausedAt?'再開':'一時停止'}</button>`:''}
+ const timer=s.phase==='done'?'':`<div class="timer"><span class="muted">${s.exam&&s.phase==='solve'?(elapsed()>EXAM_SEC?'時間をこえています':'のこり時間'):s.phase==='solve'?(s.pausedAt?'一時停止中':'経過時間'):'かかった時間'}</span><span class="tv${s.exam&&elapsed()>EXAM_SEC&&s.phase==='solve'?' over':''}" id="tv">${s.phase==='solve'?timerText(s):(s.hide?'--:--':mmss(elapsed()))}</span>
+  ${s.phase==='solve'&&s.start&&!s.exam?`<button class="btn small" data-act="pause">${s.pausedAt?'再開':'一時停止'}</button>`:''}
   <button class="btn small" data-act="hideTimer" aria-pressed="${s.hide}">${s.hide?'時間を見る':'かくす'}</button></div>`;
  const head=`${crumbs(s.title)}<div class="sheethead"><button class="lnk" data-act="leave">← もどる</button><span class="ttl">${esc(s.title)}</span><span class="muted">${s.ids.length}問</span>${timer}</div>${s.phase==='done'?'':'<div class="zoomhint">画像を押すと、大きく見られます</div>'}`;
  const got=s.ids.filter(id=>IMG.get(id)).length;
  if(s.loading&&!got&&!s.ids.some(id=>IMGERR.has(id)))return head+`<div class="card">${loadingBox(`${s.ids.length}問の問題を読みこんでいます…`)}</div>`;
+ if(s.phase==='done'&&s.result?.exam){
+  const r=s.result,e=r.exam;
+  return head+`<div class="card done stack"><h2>本番モードの結果</h2>
+   <div class="score">${e.sc}<small> / ${e.full}点</small></div>
+   ${e.maybe>e.sc?`<div>△も正解なら <b>${e.maybe}点</b>（あと <b>${e.maybe-e.sc}点</b> は「迷った・おしい」問題。ここが伸びしろ！）</div>`:''}
+   <div>かかった時間：<b>${mmss(s.seconds||0)}</b>　${e.inTime?'50分以内に解けました':'<b>50分をこえました</b>（記録に残ります）'}${S.preview?'（確認用なので記録はしていません）':''}</div>
+   <div class="tbw"><table class="extb"><thead><tr><th>大問</th><th>点数</th><th>△も正解なら</th></tr></thead><tbody>${Object.keys(e.per).map(no=>`<tr><td>${no}</td><td><b>${e.per[no].s}</b> / ${e.per[no].f}</td><td>${e.per[no].m}</td></tr>`).join('')}</tbody></table></div>
+   ${e.prev.length?`<div class="stack"><div class="lab">これまでの本番モード</div>${e.prev.map(x=>`<div>${examLine(x)}</div>`).join('')}<div>今回：${e.count}回目 <b>${e.sc}</b>点${e.prev.length?`（前回より ${e.sc-e.prev[e.prev.length-1].score>=0?'+':''}${e.sc-e.prev[e.prev.length-1].score}点）`:''}</div></div>`:''}
+   <div class="sum"><span class="muted">小問の数</span><span class="pill j-ok">◯ ${r.c['◯']}問</span><span class="pill j-mid">△ ${r.c['△']}問</span><span class="pill j-ng">☓ ${r.c['☓']}問</span></div>
+   <div class="row"><button class="btn primary" data-act="leaveForce">一覧にもどる</button>
+   ${r.c['△']+r.c['☓']?`<button class="btn" data-act="redoNg">△☓の大問だけ、もう一度解く</button>`:''}</div></div>`;
+ }
  if(s.phase==='done'){
   const r=s.result;
   return head+`<div class="card done stack"><h2>記録しました！</h2><div class="sum"><span class="pill j-ok">◯ ${r.c['◯']}</span><span class="pill j-mid">△ ${r.c['△']}</span><span class="pill j-ng">☓ ${r.c['☓']}</span></div>
@@ -770,11 +873,15 @@ function vSet(){
    <div class="qtop">${mixed?`<span class="no">${esc(shortPref(p.prefName))} ${mark(p.no)}</span>`:''}${p.tag?`<span class="chip">${esc(p.tag)}</span>`:''}${last?`<span class="pill ${jcls(last)}">前回 ${last}</span>`:''}</div>
    <div class="imgbox">${imgBox(id,`${p.prefName} 問題${p.no}`)}</div>${lower}</section>`;
  }).join('');
- const all=allTargets(s.ids),judged=all.filter(id=>s.judges[id]).length;
+ const all=s.exam?examTargets(s):allTargets(s.ids),judged=all.filter(id=>s.judges[id]).length,es=s.exam?examScore(s):null;
  const foot=s.phase==='solve'
   ?`<div class="sticky"><button class="btn primary big" data-act="check">答え合わせ（${s.ids.length}問）</button></div>`
-  :`<div class="sticky"><button class="btn primary big" data-act="saveSet" ${s.ansLoading?'disabled':''}>記録する（判定 ${judged} / ${all.length}）</button></div>`;
- return head+(s.err?`<div class="err" role="alert">${esc(s.err)}${s.phase==='solve'&&s.ids.some(id=>IMGERR.has(id))?' <button class="btn small" data-act="reloadImgs">もう一度読みこむ</button>':''}</div>`:'')+(s.loading&&got<s.ids.length?`<div class="note">${loadingBox(`読みこみ中… ${got} / ${s.ids.length} 問`)}</div>`:'')+(s.phase==='check'&&!s.ansLoading?`<div class="note">答えと解説を見て、1問ずつ ◯△☓ をつけよう。</div>`:'')+cards+foot;
+  :`<div class="sticky"><button class="btn primary big" data-act="saveSet" ${s.ansLoading?'disabled':''}>${s.exam?`記録する（いま ${es.sc} / ${es.full}点・判定 ${judged} / ${all.length}）`:`記録する（判定 ${judged} / ${all.length}）`}</button></div>`;
+ const need=s.exam?examNeed(s):0,selIds=need?s.ids.filter(id=>P(id)?.sel):[];
+ const exTop=!s.exam?'':s.phase==='solve'
+  ?`${s.timeUp?`<div class="warn" role="alert"><b>50分です。</b>このまま続けてもよいですが、記録に「時間をこえた」と残ります。</div>`:''}<div class="note">本番モードです。全部の大問を解いてから「答え合わせ」を押そう（一時停止はできません）。${need?`選択問題（${esc(P(selIds[0]).sel)}）は、解く大問を自分で選ぼう。`:''}</div>`
+  :`${need?`<div class="card stack"><div class="lab">選んだ${need}題を押そう（${esc(P(selIds[0]).sel)}）</div><div class="exsel">${selIds.map(id=>`<button class="btn" data-act="exSel" data-v="${id}" aria-pressed="${s.examSel.includes(id)}">大問${P(id).no}</button>`).join('')}</div><div class="muted">選んだ${need}題だけが点数に入ります（いま ${s.examSel.length} / ${need}）。</div></div>`:''}<div class="note">答えと解説を見て、小問ごとに ◯△☓ をつけよう。点数は ◯ の小問の配点の合計です（△は0点）。</div>`;
+ return head+(s.err?`<div class="err" role="alert">${esc(s.err)}${s.phase==='solve'&&s.ids.some(id=>IMGERR.has(id))?' <button class="btn small" data-act="reloadImgs">もう一度読みこむ</button>':''}</div>`:'')+(s.loading&&got<s.ids.length?`<div class="note">${loadingBox(`読みこみ中… ${got} / ${s.ids.length} 問`)}</div>`:'')+(s.phase==='check'&&!s.ansLoading&&!s.exam?`<div class="note">答えと解説を見て、1問ずつ ◯△☓ をつけよう。</div>`:'')+exTop+cards+foot;
 }
 
 /* 本冊の大問カード：問題 → 答えと解説（画像）→ 小問ごとに ◯△☓ */
@@ -787,14 +894,15 @@ function honCard(id,p,url,a){
   if(ANSERR.has(id))lower=`<div class="err" role="alert"><b>答えと解説を読みこめませんでした。</b><br>${esc(ANSERR.get(id))}</div>`;
   else if(!a)lower=loadingBox('答えを読みこんでいます…');
   else lower=`${a.kai?`<div><div class="lab">答えと解説</div><div class="imgbox"><img src="${a.kai}" alt="答えと解説 ${p.no}"></div></div>`:`<div class="err">答えと解説の画像がありません。${esc(a.err||'')}</div>`}
-   ${a.dai?`<details class="kai"><summary>放送される英語（台本）を見る</summary><div class="imgbox"><img src="${a.dai}" alt="放送される英語 ${p.no}"></div></details>`:(a.daiErr?`<div class="warn">放送される英語（台本）を読みこめませんでした。${esc(a.daiErr)}</div>`:'')}
+   ${a.dai?`<details class="kai"><summary>${p.mat==='KM25'?'放送文（台本）を見る':'放送される英語（台本）を見る'}</summary><div class="imgbox"><img src="${a.dai}" alt="放送される英語 ${p.no}"></div></details>`:(a.daiErr?`<div class="warn">放送される英語（台本）を読みこめませんでした。${esc(a.daiErr)}</div>`:'')}
+   ${p.free&&!selfJudge(p)?`<div class="selfj"><div class="lab">自分で判定する問題（✍ のついた小問）</div><div>答えは「例」です。解答例と見比べて、<b>聞かれたことに答えているか・大事なことばが入っているか・字数や条件に合っているか</b>を確かめよう。ちがう書き方でも、内容が合っていれば◯です。</div><div><b>迷ったら△にして、先生に見てもらおう。</b></div></div>`:''}
    ${selfJudge(p)?`<div class="selfj"><div class="lab">自分で確かめる3つのポイント</div><ol><li>聞かれたことに、ちゃんと答えている？</li><li>語数・文の数は、条件に合っている？</li><li>文法やつづりのまちがいはない？</li></ol><div><b>迷ったら△にして、先生に見てもらおう。</b>答えは「例」なので、ちがう書き方でも正解のことがあります。</div></div>`:''}
-   <div class="stack"><div class="lab">自分で判定しよう${ts.length>1?'（小問ごと）':''}</div>${ts.map(t=>{const j=s.judges[t]||'',last=latestOf(t);
-    return `<div class="subj">${ts.length>1||p.subLv?`<span class="sl">${subLabel(t)||'(1)'}${p.subLv?`<small class="lvn">${subLvOf(t)}</small>`:''}</span>`:''}<div class="judge">${Object.keys(JUDGE).map(k=>`<button class="jb ${JUDGE[k].c}" data-act="judge" data-id="${t}" data-v="${k}" aria-pressed="${j===k}" aria-label="${esc(subLabel(t)||'')} ${k}"><span class="s">${k}</span><span class="l">${JUDGE[k].l}</span></button>`).join('')}</div>${last?`<span class="pill ${jcls(last)}">前回 ${last}</span>`:''}</div>`}).join('')}</div>`;
+   ${s.exam&&p.sel&&!examChosen(id)?`<div class="note">この大問は${s.examSel.length>=selNeed(p)?'選ばなかった問題です（点数には入りません）':`選択問題です。上の「選んだ${selNeed(p)}題」で、解いた大問を押してから判定しよう`}。</div>`:`<div class="stack"><div class="lab">自分で判定しよう${ts.length>1?'（小問ごと）':''}</div>${ts.map(t=>{const j=s.judges[t]||'',last=latestOf(t);
+    return `<div class="subj">${ts.length>1||p.subLv?`<span class="sl">${esc(subLabel(t)||'(1)')}${p.subLv?`<small class="lvn">${subLvOf(t)}</small>`:''}${p.subPts?`<small class="pts">${ptsOf(t)}点</small>`:''}${isFree(t)?'<small class="fr" title="自分で判定する記述">✍</small>':''}</span>`:''}<div class="judge">${Object.keys(JUDGE).map(k=>`<button class="jb ${JUDGE[k].c}" data-act="judge" data-id="${t}" data-v="${k}" aria-pressed="${j===k}" aria-label="${esc(subLabel(t)||'')} ${k}"><span class="s">${k}</span><span class="l">${JUDGE[k].l}</span></button>`).join('')}</div>${last?`<span class="pill ${jcls(last)}">前回 ${last}</span>`:''}</div>`}).join('')}</div>`}`;
  }
  const lastDots=ts.length>1?`<span class="muted">前回</span>${dots(ts)}`:(latestOf(id)?`<span class="pill ${jcls(latestOf(id))}">前回 ${latestOf(id)}</span>`:'');
  return `<section class="qcard${all&&worst?' judged-'+worst:''}" id="q-${id}">
-  <div class="qtop"><span class="no">${p.no}</span>${p.level?`<span class="lvb lv${LEVELS.indexOf(p.level)}">${p.level} ${LV_NAME[p.level]||''}</span>`:''}${abOf(p)?`<span class="chip">${abOf(p)}</span>`:''}${p.subLv?`<span class="chip">今回やる小問 ${ts.length} / ${targetsOf(id).length}</span>`:ts.length>1?`<span class="chip">小問 ${ts.length}</span>`:''}${lastDots}</div>
+  <div class="qtop"><span class="no">${p.no}</span>${p.sel?`<span class="chip">選択（${esc(p.sel)}）</span>`:''}${p.subPts?`<span class="chip">${p.subPts.reduce((a,b)=>a+b,0)}点</span>`:''}${p.level?`<span class="lvb lv${LEVELS.indexOf(p.level)}">${p.level} ${LV_NAME[p.level]||''}</span>`:''}${abOf(p)?`<span class="chip">${abOf(p)}</span>`:''}${p.subLv?`<span class="chip">今回やる小問 ${ts.length} / ${targetsOf(id).length}</span>`:ts.length>1?`<span class="chip">小問 ${ts.length}</span>`:''}${lastDots}</div>
   ${audioBar(p)}
   <div class="imgbox">${p.subLv&&url?`<div class="bandwrap">${imgBox(id,`問題${p.no}`)}${bandsOf(p)}</div>`:imgBox(id,`問題${p.no}`)}</div>${lower}</section>`;
 }
@@ -822,7 +930,7 @@ function selfJudge(p){const u=S.units.find(x=>x.mat===p.mat&&x.sec===p.sec&&x.no
 function audioBar(p){
  if(!p.audio)return '';
  const top=AUDIO_TOP[p.mat];
- return `<div class="audio"><a class="btn primary" href="${esc(p.audio)}" target="_blank" rel="noopener noreferrer">🔊 ${p.no}番の音声を聞く</a>${top?`<a class="btn small" href="${esc(top)}" target="_blank" rel="noopener noreferrer">音声の案内ページ</a>`:''}<span class="muted">新しいタブで開きます。聞き終わったら、このタブにもどろう。</span></div>`;
+ return `<div class="audio"><a class="btn primary" href="${esc(p.audio)}" target="_blank" rel="noopener noreferrer">🔊 ${LISTEN_NAME[p.mat]?esc(LISTEN_NAME[p.mat])+'を開く':p.no+'番の音声を聞く'}</a>${top?`<a class="btn small" href="${esc(top)}" target="_blank" rel="noopener noreferrer">音声の案内ページ</a>`:''}<span class="muted">新しいタブで開きます。聞き終わったら、このタブにもどろう。</span></div>`;
 }
 
 /* 本冊：はじめて開いたときのレベル選び（最初の一歩も、生徒が自分で決める） */
@@ -863,7 +971,11 @@ function vHon(){
   <div class="muted">レベルを押して、解く小問を選ぼう（いくつ選んでもOK）。選んだレベルの小問がある大問が出ます。</div>
   ${lv10Buttons(sel10,'lv10Toggle')}${nudge10(sel10)}</div>`;
  const allDone=ids.filter(doneBase).length;
- const bar0=`<div class="card stack"><h1>${esc(matInfo().secName)}</h1>
+ const sheets=S.matImages.filter(x=>x.mat===S.mat&&x.sec===S.sec&&x.kind==='解答用紙'),ex=examsHere();
+ const exCard=!isExamSec()?'':`<div class="card stack"><div class="lab">本番モード</div><div>本番と同じ <b>${Math.round(EXAM_SEC/60)}分</b> で、全部の大問を通して解きます。答え合わせのあと、小問ごとの ◯△☓ から点数が出ます。</div>
+  <div class="row"><button class="btn primary" data-act="examStart">⏱ 本番モードで解く（${Math.round(EXAM_SEC/60)}分）</button>${sheets.map(x=>`<button class="btn" data-act="printSheet" data-v="${x.no}">🖨 解答用紙を開く（印刷用）${sheets.length>1?x.no:''}</button>`).join('')}</div>
+  ${ex.length?`<div class="stack"><div class="lab">これまでの本番モード</div>${ex.slice(-5).reverse().map(x=>`<div>${examLine(x)}</div>`).join('')}</div>`:''}</div>`;
+ const bar0=`${exCard}<div class="card stack"><h1>${esc(matInfo().secName)}</h1>
   <div class="muted">単元を選んで、問題に挑戦しよう。全部の小問が◯になった大問：<b>${allDone}</b> / ${ids.length}</div>
   <div class="bar" aria-hidden="true"><i class="b-ok" style="width:${ids.length?allDone/ids.length*100:0}%"></i></div></div>`;
  const tabs=`<div class="seg" role="tablist"><button data-act="tab" data-v="unit" aria-pressed="${S.tab!=='retry'}">単元</button><button data-act="tab" data-v="retry" aria-pressed="${S.tab==='retry'}">解き直し（${r.length}）</button></div>`;
@@ -878,13 +990,13 @@ function vHon(){
   const u=S.units.find(x=>x.mat===S.mat&&x.sec===S.sec&&x.no===S.unitOpen)||{no:S.unitOpen,name:''};
   const us=ids.filter(id=>P(id).unit===u.no&&inLevels(id));
   list=`<div class="row"><button class="lnk" data-act="unitOpen" data-v="0">← 単元の一覧</button></div>
-   <div class="card stack"><div class="row"><h2 style="margin-right:auto">${u.no}. ${esc(u.name)}</h2>${hasMatImg('ポイント',u.no)?`<button class="btn" data-act="matImg" data-k="ポイント" data-v="${u.no}">📘 ポイントを見る</button>`:''}</div><div class="muted">${useLv?`選んだレベル（${is10()?lvText(myNums()):lv}）の問題 ${us.length}問`:`${us.length}問`}</div>
+   <div class="card stack"><div class="row"><h2 style="margin-right:auto">${/^大問/.test(u.name)?'':u.no+'. '}${esc(u.name)}</h2>${hasMatImg('ポイント',u.no)?`<button class="btn" data-act="matImg" data-k="ポイント" data-v="${u.no}">📘 ポイントを見る</button>`:''}</div><div class="muted">${useLv?`選んだレベル（${is10()?lvText(myNums()):lv}）の問題 ${us.length}問`:`${us.length}問`}</div>
    ${us.length?`<div class="row">${chunk(us,HON_SET).map((g,i)=>`<button class="btn primary" data-act="honSet" data-k="unit" data-v="${i}">${us.length>HON_SET?`まとめて解く ${i*HON_SET+1}〜${i*HON_SET+g.length}問目`:`まとめて解く（${g.length}問）`}</button>`).join('')}</div>`:'<div>この単元には、選んだレベルの問題がありません。上でレベルを足してみよう。</div>'}</div>
    ${honList(us,'one')}`;
  }else{
   const us=S.units.filter(x=>x.mat===S.mat&&x.sec===S.sec);
   list=`<div class="plist">${us.map(u=>{const all=ids.filter(id=>P(id).unit===u.no),mine=all.filter(inLevels),d=mine.filter(doneBase).length;
-   return `<button class="pcard" data-act="unitOpen" data-v="${u.no}"><span class="nm">${u.no}. ${esc(u.name)}</span>
+   return `<button class="pcard" data-act="unitOpen" data-v="${u.no}"><span class="nm">${/^大問/.test(u.name)?'':u.no+'. '}${esc(u.name)}</span>
     ${useLv&&!is10()?`<span class="muted">${LEVELS.map(l=>{const n=all.filter(id=>P(id).level===l).length;return n?`${l}${n}`:''}).filter(Boolean).join('　')}</span>`:''}
     ${mine.length?`${bar2u(mine)}<span class="muted">${useLv?'選んだレベル ':''}${mine.length}問中 ぜんぶ◯ ${d}問</span>`:'<span class="muted">選んだレベルの問題はありません</span>'}</button>`}).join('')}</div>`;
  }
@@ -948,7 +1060,14 @@ function vAdmin(){
    const hs=all.filter(m=>m.mat+'-'+m.sec===key);
    /* v7：レベルなしの教材は「全部」の1列 */
    const lvCols=m=>{const t=d.totals[m.mat+'-'+m.sec]||{};const nums=LV10.map(String).filter(l=>t[l]);if(nums.length)return nums;const ls=LEVELS.filter(l=>t[l]);if(t['']||!ls.length)ls.push('');return ls};
-   b=`${all.length>1?`<div class="seg" role="tablist" aria-label="本冊の教材">${all.map(m=>`<button data-act="stKey" data-v="${esc(m.mat+'-'+m.sec)}" aria-pressed="${m.mat+'-'+m.sec===key}">${esc(m.matName)} ${esc(m.secName)}</button>`).join('')}</div>`:''}
+   /* v13：本番モードの点数（生徒ごと・教科と回ごと。何回目かの順に） */
+   const exKeys=[...new Set(d.students.flatMap(st=>(st.exams||[]).map(x=>x.mat+'-'+x.sec)))].sort((a,b)=>{const ia=d.materials.findIndex(m=>m.mat+'-'+m.sec===a),ib=d.materials.findIndex(m=>m.mat+'-'+m.sec===b);return ia-ib});
+   const exName=k=>{const m=d.materials.find(x=>x.mat+'-'+x.sec===k);return m?`${m.subject} ${m.matName} ${m.secName}`:k};
+   const exTable=exKeys.length?`<div class="card stack"><h2>本番モードの点数</h2><div class="muted">左から1回目・2回目…の順です。⏱ は50分をこえた回。</div>
+    <div class="tbw"><table class="tb"><thead><tr><th>生徒</th>${exKeys.map(k=>`<th>${esc(exName(k))}</th>`).join('')}</tr></thead><tbody>
+    ${d.students.filter(st=>(st.exams||[]).length).map(st=>`<tr><td>${esc(st.name)}<br><span class="muted">${esc(st.id)}</span></td>${exKeys.map(k=>{const xs=(st.exams||[]).filter(x=>x.mat+'-'+x.sec===k);return `<td>${xs.length?xs.map(x=>`<b>${x.score}</b>${x.inTime?'':'⏱'}`).join(' → ')+`<span class="muted"> / ${xs[0].full}</span>`:'—'}</td>`}).join('')}</tr>`).join('')}
+    </tbody></table></div></div>`:'';
+   b=`${exTable}${all.length>1?`<div class="seg" role="tablist" aria-label="本冊の教材">${all.map(m=>`<button data-act="stKey" data-v="${esc(m.mat+'-'+m.sec)}" aria-pressed="${m.mat+'-'+m.sec===key}">${m.mat==='KM25'||/^KM/.test(m.mat)?esc(m.subject)+' ':''}${esc(m.matName)} ${esc(m.secName)}</button>`).join('')}</div>`:''}
     <div class="card stack"><div class="muted">見るだけの画面です。レベルは生徒が自分で選びます（こちらから変えることはできません）。数は小問ごとの最新の判定です。</div>
     <div class="row"><button class="btn small" data-act="loadSt">読みこみ直す</button></div></div>
     <div class="tbw"><table class="tb"><thead><tr><th>生徒</th><th>学年</th><th>計算・一行問題<br>◯ / △ / ☓</th>
@@ -1067,6 +1186,9 @@ document.addEventListener('click',e=>{
   case 'honSave':saveHon();break;
   case 'lvRange':S.lvRange=!S.lvRange;S.lvAnchor=0;render();break;
   case 'matImg':openMatImg(el.dataset.k,+v);break;
+  case 'examStart':startExam();break;
+  case 'exSel':examToggle(v);break;
+  case 'printSheet':printSheet(+v);break;
   case 'ordUp':case 'ordDn':{const o=S.adm.ord,i=+v,j=a==='ordUp'?i-1:i+1;if(o&&o[j]&&o[i].subject===o[j].subject){[o[i],o[j]]=[o[j],o[i]];render()}break}
   case 'ordSave':saveOrder();break;
   case 'lv10Toggle':{let cur=myNums();const n=+v;

@@ -1,5 +1,7 @@
 /**
  * 入試問題チェック（nyushi-check） GAS バックエンド
+ * v9（県模試：本番モード。問題マスタに「小問名・小問配点・記述・選択」の列。本番の点数を「本番記録」シートに記録（saveExam）し、
+ *     生徒の getResults と教室長の「生徒の様子」で返す。教材の画像の種類に「解答用紙」（_kaitouyoushi）。教科はセクションごとに持てる）
  * v8（10段階のレベル：問題マスタの「小問レベル」（例 2,2,3）と「小問位置」（画像の中の小問の上の位置。0〜1）。レベル選択は 1〜10 の数（例 3,4,5）も記録。
  *     教材の画像（課ごとの「学習のポイント」・資料。教材画像シート）と getMatImage（ログインしてから返す）。教材の並び順（setOrder・取り込みの setOrder）。
  *     生徒の様子は 10段階の教材を小問のレベルごとに数える。自己点検に subLevels・order）
@@ -25,13 +27,13 @@
  * ・パスワードは Settings にハッシュ（SHA-256）で置く。平文で書かれていたら、次に使うときにハッシュにして平文を消す。
  */
 
-const VERSION = 8;
+const VERSION = 9;
 const TZ = 'Asia/Tokyo';
 
 /* シートと見出し。生徒シートの A〜E 列は、本文分析ノートの Students シートと同じ並び（そのまま貼れる） */
 const SHEETS = {
   '問題マスタ': ['問題ID', '都道府県番号', '都道府県', '問題番号', '単元タグ', '問題画像ID', '答え（LaTeX）', '解説画像ID', '配点率', '出題数', '公開',
-    '教材ID', 'セクションID', 'AI考え方', 'AI解き方', 'AI確認済み', '単元番号', 'レベル', '小問数', 'マーク', '音声URL', '台本画像ID', '小問レベル', '小問位置'],
+    '教材ID', 'セクションID', 'AI考え方', 'AI解き方', 'AI確認済み', '単元番号', 'レベル', '小問数', 'マーク', '音声URL', '台本画像ID', '小問レベル', '小問位置', '小問名', '小問配点', '記述', '選択'],
   '単元': ['教材ID', 'セクションID', '単元番号', '単元名'],
   'レベル選択': ['生徒ID', '教材ID', 'セクションID', 'レベル', '更新日時'],
   '教材': ['教材ID', '教材名', 'セクションID', 'セクション名', '並び順', '出典', '教科'],
@@ -39,6 +41,7 @@ const SHEETS = {
   '生徒': ['生徒ID', '名前', '学年', 'PIN', '有効', '担当講師'],
   '講師': ['講師ID', '名前', '有効'],
   '学習記録': ['記録ID', '日時', '生徒ID', '問題ID', '判定', '何回目', 'セッションID', '経過秒'],
+  '本番記録': ['記録ID', '日時', '生徒ID', '教材ID', 'セクションID', '点数', '満点', '何回目', '経過秒', '時間内', '内訳', '選択'],
   '宿題': ['宿題ID', '出した日', '講師名', '生徒ID', '問題ID一覧', '期限'],
   'Settings': ['key', 'value']
 };
@@ -98,6 +101,7 @@ const ACTIONS = {
   setOrder: { role: 'admin', fn: req => withLock(() => setOrderCore(req.order)) },
   saveResults: { role: 'student', fn: saveResults },
   saveLevels: { role: 'student', fn: saveLevels },
+  saveExam: { role: 'student', fn: saveExam },
   adminStudents: { role: 'admin', fn: adminStudents },
   importHon: { role: 'admin', fn: importHon },
   getResults: { role: 'student', fn: getResults },
@@ -530,6 +534,7 @@ function getProblemList(req) {
       if (/^https:\/\//.test(au)) o.audio = au;  // リスニングの音声ページ（教材会社の公開ページ）
       const sl = subLevelsOf(r);
       if (sl) { o.subLv = sl; o.subPos = subPosOf(r, sl.length); }  // v8：10段階のレベル（小問ごと）
+      Object.assign(o, examInfoOf(r, o.sub));  // v9：小問名・配点・記述・選択（県模試の本番モード）
     }
     return o;
   }).sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -614,7 +619,7 @@ function getResults(req) {
     o.count++;
     if (x['日時'] >= o.at) { o.judge = x['判定']; o.at = x['日時']; }
   });
-  return { results: latest, levels: levelsOf(sid) };
+  return { results: latest, levels: levelsOf(sid), exams: examsOf(sid) };
 }
 
 /* ===== 操作：レベル（生徒が自分で選ぶ。先生の側から制限する機能は作らない） ===== */
@@ -689,6 +694,7 @@ function adminStudents() {
     if (b.subLv) b.subLv.forEach(l => { t[String(l)] = (t[String(l)] || 0) + 1; });
     else t[b.level] = (t[b.level] || 0) + b.sub;
   });
+  Object.keys(st).forEach(k => { st[k].exams = examsOf(k); });  // v9：本番の点数
   return { students: Object.keys(st).map(k => st[k]), totals: totals, materials: materials() };
 }
 
@@ -718,6 +724,16 @@ function importHon(req) {
     // v8：小問レベル（1〜10 を小問の数だけ「,」でつなぐ）と小問位置（0〜1）
     const subLv = it.subLv === undefined || it.subLv === null ? undefined : String(it.subLv).trim();
     const subPos = it.subPos === undefined || it.subPos === null ? undefined : String(it.subPos).trim();
+    // v9：小問名（「|」でつなぐ）・小問配点（「,」）・記述（自分で判定する小問の番号「,」）・選択（例「5〜7から2題」）
+    const opt = k => (it[k] === undefined || it[k] === null ? undefined : String(it[k]).trim());
+    const subName = opt('subName'), subPts = opt('subPts'), free = opt('free'), sel = opt('sel');
+    if (subName && subName.split('|').length !== Number(it.sub)) errors.push(`${n}行目：小問名「${subName}」は小問の数（${it.sub}）だけ「|」でつないでください。`);
+    if (subPts) {
+      const a = subPts.split(/[,、\s]+/).filter(Boolean).map(Number);
+      if (a.length !== Number(it.sub) || a.some(v => !(v >= 0 && v <= 20 && Math.floor(v) === v))) errors.push(`${n}行目：小問配点「${subPts}」は 0〜20 の数を小問の数（${it.sub}）だけ「,」でつないでください。`);
+    }
+    if (free && free.split(/[,、\s]+/).filter(Boolean).map(Number).some(v => !(v >= 1 && v <= Number(it.sub)))) errors.push(`${n}行目：記述「${free}」は 1〜${it.sub} の小問の番号にしてください。`);
+    if (sel && sel.length > 40) errors.push(`${n}行目：選択「${sel}」が長すぎます（40文字まで）。`);
     if (subLv) {
       const a = subLv.split(/[,、\s]+/).filter(Boolean).map(Number);
       if (a.length !== Number(it.sub) || a.some(v => !(v >= 1 && v <= 10 && Math.floor(v) === v))) errors.push(`${n}行目：小問レベル「${subLv}」は 1〜10 の数を小問の数（${it.sub}）だけ「,」でつないでください。`);
@@ -730,7 +746,7 @@ function importHon(req) {
     if (audio && !/^https:\/\/[^\s"<>]+$/.test(audio)) errors.push(`${n}行目：音声ページ「${audio}」は https:// で始まる URL にしてください。`);
     if (!(sub >= 1 && sub <= 20 && Math.floor(sub) === sub)) errors.push(`${n}行目：小問数「${it.sub}」がちがいます（小問がなければ 1）。`);
     if (!unitNos[unit]) errors.push(`${n}行目：単元番号「${it.unit}」に単元名がありません。`);
-    return { id, level, sub, unit, mark, audio, subLv, subPos };
+    return { id, level, sub, unit, mark, audio, subLv, subPos, subName, subPts, free, sel };
   });
   const withLv = clean.filter(x => x.level).length;
   if (withLv && withLv < clean.length) errors.push(`レベルが入っている行（${withLv}）と空の行（${clean.length - withLv}）がまざっています。レベルは全部の行に入れるか、全部空にしてください。`);
@@ -741,8 +757,8 @@ function importHon(req) {
       const first = rows('教材').find(r => String(r['教材ID']).trim().toUpperCase() === mat);
       appendObj('教材', { '教材ID': mat, '教材名': matName || (first ? first['教材名'] : mat), 'セクションID': sec, 'セクション名': secName, '並び順': String(order), '出典': String(req.source || '').trim() || getSetting('sourceText'), '教科': subject || (first ? first['教科'] : '') || '' });
     } else if (subject) {
-      // 教科だけは、あとから書きかえられる（空は数学）
-      rows('教材').filter(r => String(r['教材ID']).trim().toUpperCase() === mat && String(r['教科'] || '').trim() !== subject).forEach(r => updateObj('教材', r, { '教科': subject }));
+      // 教科だけは、あとから書きかえられる（空は数学）。v9：同じ教材ID でもセクションごとに教科がちがってよい（県模試）ので、そのセクションだけ書きかえる
+      rows('教材').filter(r => String(r['教材ID']).trim().toUpperCase() === mat && String(r['セクションID']).trim().toUpperCase() === sec && String(r['教科'] || '').trim() !== subject).forEach(r => updateObj('教材', r, { '教科': subject }));
     }
     const have = rows('単元').filter(r => String(r['教材ID']).trim().toUpperCase() === mat && String(r['セクションID']).trim().toUpperCase() === sec);
     Object.keys(unitNos).forEach(k => {
@@ -759,6 +775,10 @@ function importHon(req) {
         if (it.audio !== undefined) m.set(e.row, '音声URL', it.audio);
         if (it.subLv !== undefined) m.set(e.row, '小問レベル', it.subLv.split(/[,、\s]+/).filter(Boolean).join(','));
         if (it.subPos !== undefined) m.set(e.row, '小問位置', it.subPos.split(/[,、\s]+/).filter(Boolean).join(','));
+        if (it.subName !== undefined) m.set(e.row, '小問名', it.subName.split('|').map(x => x.trim()).join('|'));
+        if (it.subPts !== undefined) m.set(e.row, '小問配点', it.subPts.split(/[,、\s]+/).filter(Boolean).join(','));
+        if (it.free !== undefined) m.set(e.row, '記述', it.free.split(/[,、\s]+/).filter(Boolean).join(','));
+        if (it.sel !== undefined) m.set(e.row, '選択', it.sel);
         if (e.added) added++; else updated++;
       });
       return { added, updated };
@@ -917,7 +937,7 @@ function linkImagesCore() {
   const res = withLock(() => editMaster(m => {
     const res = { problem: 0, kaisetsu: 0, daihon: 0, matImage: 0, skipped: [], fixed: 0, dup: 0, missing: [] };
     const seen = {}, pick = {}, mpick = {};
-    const mre = /^([A-Za-z0-9]+)-([A-Za-z0-9]+)-([US])(\d{1,2})_(point|shiryo)\.(png|jpe?g|webp)$/i;
+    const mre = /^([A-Za-z0-9]+)-([A-Za-z0-9]+)-([US])(\d{1,2})_(point|shiryo|kaitouyoushi)\.(png|jpe?g|webp)$/i;
     const re = /^([A-Za-z0-9]+-[A-Za-z0-9]+-(?:\d{2}-\d{2}|\d{3}))(_kaisetsu|_kaitou|_daihon)?\.(png|jpe?g|webp|gif)$/i;
     ['folderProblem', 'folderKaisetsu'].forEach(key => {
       eachFile(folder(key), f => {
@@ -925,7 +945,7 @@ function linkImagesCore() {
         seen[f.getId()] = true;
         const mh = mre.exec(f.getName().normalize('NFKC'));
         if (mh) {  // v8：教材の画像（ZE3B-H-U01_point.png・ZE3B-H-S1_shiryo.png）
-          const mk = [mh[1].toUpperCase(), mh[2].toUpperCase(), mh[5].toLowerCase() === 'point' ? 'ポイント' : '資料', String(Number(mh[4]))].join('|');
+          const mk = [mh[1].toUpperCase(), mh[2].toUpperCase(), ({ point: 'ポイント', shiryo: '資料', kaitouyoushi: '解答用紙' })[mh[5].toLowerCase()], String(Number(mh[4]))].join('|');
           if (mpick[mk]) { res.dup++; if (f.getLastUpdated() <= mpick[mk].getLastUpdated()) return; }
           mpick[mk] = f; return;
         }
@@ -1096,7 +1116,7 @@ function setup() {
       appendObj('生徒', { '生徒ID': id, '名前': name, '学年': grade, 'PIN': pin, '有効': 'TRUE', '担当講師': '' }));
   }
   if (rows('講師').length === 0) appendObj('講師', { '講師ID': 'K01', '名前': 'テスト先生', '有効': 'TRUE' });
-  console.log('準備ができました（v8）。問題マスタに「小問レベル・小問位置」の列、「教材画像」シートを足しました。問題マスタに「マーク・音声URL・台本画像ID」の列、教材シートに「教科」の列、ドライブに「取り込み待ち」「取り込み済み」フォルダを足しました（教科が空の教材は数学です）。入っているデータはそのままです。');
+  console.log('準備ができました（v9）。問題マスタに「小問名・小問配点・記述・選択」の列、「本番記録」シートを足しました。問題マスタに「小問レベル・小問位置」の列、「教材画像」シートを足しました。問題マスタに「マーク・音声URL・台本画像ID」の列、教材シートに「教科」の列、ドライブに「取り込み待ち」「取り込み済み」フォルダを足しました（教科が空の教材は数学です）。入っているデータはそのままです。');
 }
 
 /* ===== v7：版が上がったら setup を自動で1回だけ実行する ===== */
@@ -1264,7 +1284,7 @@ function honReqFromCsv(st, text) {
   rs.slice(1).forEach(r => {
     const g = k => (ix(k) < 0 ? undefined : String(r[ix(k)] === undefined ? '' : r[ix(k)]).trim());
     units[g('単元番号')] = g('単元名');
-    items.push({ id: g('問題ID'), unit: g('単元番号'), sub: g('小問数'), level: g('レベル') || '', mark: g('マーク'), audio: g('音声ページ'), subLv: g('小問レベル'), subPos: g('小問位置') });
+    items.push({ id: g('問題ID'), unit: g('単元番号'), sub: g('小問数'), level: g('レベル') || '', mark: g('マーク'), audio: g('音声ページ'), subLv: g('小問レベル'), subPos: g('小問位置'), subName: g('小問名'), subPts: g('小問配点'), free: g('記述'), sel: g('選択') });
   });
   return {
     mat: st.mat, sec: st.sec, matName: st.matName, secName: st.secName, source: st.source, subject: st.subject,
@@ -1328,7 +1348,9 @@ function selfCheck(expect, before) {
   });
   const total = Object.keys(st).reduce((a, k) => a + st[k].ready, 0);
   if (expect.totalReady !== undefined) add('生徒に出る問題（全部）', total === Number(expect.totalReady), `${total} 問（期待 ${expect.totalReady}）`);
-  [['units', '単元の数', o => Object.keys(o.units).length], ['subs', '小問の数', o => o.subs], ['levels', 'レベルが入っている問題', o => o.levels],
+  // v9：小問配点の合計・記述（自分で判定）の小問の数
+  problemRows().forEach(r => { const p = parseId(normId(r['問題ID'])); const o = st[p.mat + '-' + p.sec]; if (!o) return; const e = examInfoOf(r, Number(r['小問数']) || 1); o.points = (o.points || 0) + (e.subPts ? e.subPts.reduce((a, b) => a + b, 0) : 0); o.free = (o.free || 0) + (e.free ? e.free.length : 0); });
+  [['units', '単元の数', o => Object.keys(o.units).length], ['subs', '小問の数', o => o.subs], ['levels', 'レベルが入っている問題', o => o.levels], ['points', '小問配点の合計', o => o.points || 0], ['free', '自分で判定する小問', o => o.free || 0],
    ['daihon', '台本の画像', o => o.daihon], ['marks', 'マークのある問題', o => o.marks], ['audio', '音声ページ', o => o.audio]].forEach(([key, label, f]) => {
     Object.keys(expect[key] || {}).forEach(k => {
       const v = f(st[k] || z), want = Number(expect[key][k]);
@@ -1420,4 +1442,50 @@ function setOrderCore(order) {
   let changed = 0;
   rs.forEach((r, i) => { if (Number(r['並び順']) !== slots[i]) { updateObj('教材', r, { '並び順': String(slots[i]) }); changed++; } });
   return { changed, materials: materials() };
+}
+
+/* ===== v9：県模試の本番モード（小問の配点・記述・選択と、本番の点数の記録） ===== */
+
+/** 問題マスタの行の、小問名・小問配点・記述（自分で判定する小問の番号）・選択。ないものは返さない */
+function examInfoOf(r, n) {
+  const o = {};
+  const nm = String(r['小問名'] || '').trim();
+  if (nm) { const a = nm.split('|').map(x => x.trim()); if (a.length === n) o.subName = a; }
+  const pt = String(r['小問配点'] || '').trim();
+  if (pt) { const a = pt.split(',').map(Number); if (a.length === n && a.every(v => v >= 0)) o.subPts = a; }
+  const fr = String(r['記述'] || '').trim();
+  if (fr) { const a = fr.split(',').map(Number).filter(v => v >= 1 && v <= n); if (a.length) o.free = a; }
+  const sel = String(r['選択'] || '').trim();
+  if (sel) o.sel = sel;
+  return o;
+}
+
+/** 本番モードの点数を1回分記録する（同じ記録IDは1回だけ）。何回目は、生徒・教材・セクションごとに数える */
+function saveExam(req) {
+  const sid = req.who.id;
+  const mat = String(req.mat || '').trim().toUpperCase(), sec = String(req.sec || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]+$/.test(mat) || !/^[A-Z0-9]+$/.test(sec)) throw userError('教材がちがいます。');
+  if (!materials().some(m => m.mat === mat && m.sec === sec)) throw userError('この教材は登録されていません。');
+  const score = Math.round(Number(req.score)), full = Math.round(Number(req.full));
+  if (!(full > 0 && full <= 500 && score >= 0 && score <= full)) throw userError('点数がちがいます。');
+  const rid = String(req.recordId || '').trim().slice(0, 60) || Utilities.getUuid();
+  const sec2 = Math.max(0, Math.min(86400, Math.round(Number(req.seconds) || 0)));
+  return withLock(() => {
+    const mine = rows('本番記録').filter(x => String(x['生徒ID']).trim() === sid);
+    if (mine.some(x => String(x['記録ID']).trim() === rid)) return { saved: 0, exams: examsOf(sid) };
+    const n = mine.filter(x => String(x['教材ID']).trim().toUpperCase() === mat && String(x['セクションID']).trim().toUpperCase() === sec).length + 1;
+    appendObj('本番記録', { '記録ID': rid, '日時': stamp(), '生徒ID': sid, '教材ID': mat, 'セクションID': sec, '点数': String(score), '満点': String(full),
+      '何回目': String(n), '経過秒': sec2 ? String(sec2) : '', '時間内': req.inTime === false ? 'FALSE' : 'TRUE',
+      '内訳': String(req.detail || '').slice(0, 500), '選択': String(req.sel || '').slice(0, 40) });
+    return { saved: 1, count: n, exams: examsOf(sid) };
+  });
+}
+
+/** その生徒の本番の記録（古い順） */
+function examsOf(sid) {
+  return rows('本番記録').filter(x => String(x['生徒ID']).trim() === sid).map(x => ({
+    mat: String(x['教材ID']).trim().toUpperCase(), sec: String(x['セクションID']).trim().toUpperCase(), score: Number(x['点数']) || 0, full: Number(x['満点']) || 0,
+    count: Number(x['何回目']) || 0, at: String(x['日時']), seconds: Number(x['経過秒']) || 0, inTime: String(x['時間内']).toUpperCase() !== 'FALSE',
+    detail: String(x['内訳'] || ''), sel: String(x['選択'] || '')
+  })).sort((a, b) => (a.at < b.at ? -1 : 1));
 }
