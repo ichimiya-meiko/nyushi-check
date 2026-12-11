@@ -1,5 +1,5 @@
 /*
- * 入試問題チェック 動作確認スクリプト（v13 用。サーバー（GAS）は v9）
+ * 入試問題チェック 動作確認スクリプト（v14 用。サーバー（GAS）は v10）
  *
  * 使い方
  *   1. Chrome で入試問題チェックを開き、ログインする（教室長でも、テスト生徒 T01 でもよい）。
@@ -22,6 +22,7 @@
  *   ・v4：本冊（241問・21単元・レベル ◎85 ○63 △44 ▲49・小問468）がそろっているか。1番の問題と答え・解説の画像がとどくか
  *   ・v6：全国精選2025 本冊・公立編（229問・21単元・レベル ◎65 ○76 △38 ▲50・小問451）がそろっているか。229番の画像がとどくか
  *   ・v5：本冊の1単元ぶん（26〜30番）の画像が、理由つきで全部とどくか（とどかない問題があれば、その理由を出す）
+ *   ・v14：生徒番号の先頭の0（001234567 と 1234567）を同じ生徒として扱うか。この端末に送れていない記録（◯△☓・本番の点数）が、生徒番号ごとに何件あるか
  *   ・v13：県模試2025 第4回（国語5・数学6・英語5・理科7・社会6 の大問、小問198）。教科ごとの満点（50点。理科は小問の合計55で、5〜7から2題）、
  *         自分で判定する小問、解答用紙6枚、英語のリスニングページと放送文。国語の教科があるか。本番の記録（getResults の exams）が読めるか
  *   ・v12：社会 全国精選2025 本冊・公立編（135問・19単元・小問263・レベルなし）。1番と135番の問題・答えと解説の画像がとどくか。差しかえた画像（数学2025 195番・3β 45番）がとどくか
@@ -45,7 +46,7 @@
     if (typeof S === 'undefined' || typeof api !== 'function') { console.error('入試問題チェックの画面で実行してください。'); return; }
     if (!S.auth) { console.error('先にログインしてください。'); return; }
     const role = S.auth.role;
-    add('画面の版', VERSION === 13, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
+    add('画面の版', VERSION === 14, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
     const saved = lsGet(LOGIN_KEY) || {};
     add('ログインを覚えている', !!(saved.auth && saved.auth.token && saved.classCode), saved.auth && saved.auth.token ? '次から自動で入ります' : 'この端末には覚えていません');
 
@@ -201,7 +202,7 @@
       } catch (e) { add('県模試の画像', false, e.message); }
     }
     if (role === 'student') {
-      try { const r = await api('getResults'); add('本番の記録', Array.isArray(r.exams), `この生徒の本番の記録 ${Array.isArray(r.exams) ? r.exams.length + ' 回' : '返ってきません（GAS が v9 か確かめてください）'}`); } catch (e) { add('本番の記録', false, e.message); }
+      try { const r = await api('getResults'); add('本番の記録', Array.isArray(r.exams), `この生徒の本番の記録 ${Array.isArray(r.exams) ? r.exams.length + ' 回' : '返ってきません（GAS が v10 か確かめてください）'}`); } catch (e) { add('本番の記録', false, e.message); }
     }
 
     const u3 = h.filter(p => p.no >= 26 && p.no <= 30).map(p => p.id);
@@ -235,6 +236,14 @@
       add('ログインなしでは画像を返さない', n2.status !== 'ok', n2.message || '返してしまいました');
     } else add('熊本県の問題', false, '熊本県の問題が見つかりません（画像か答えがまだ？）');
 
+    // v14：生徒番号の先頭の0をそろえる決まり（画面の sidKey）と、この端末に残っている記録（ほかの生徒の分も。番号は下3けただけ）
+    add('生徒番号の先頭の0', typeof sidKey === 'function' && sidKey('001234567') === sidKey('1234567') && sidKey('1234567') !== sidKey('12345670'),
+      typeof sidKey === 'function' ? '001234567 と 1234567 を同じ生徒として扱います' : 'sidKey がありません（index.html が v14 か確かめてください）');
+    if (typeof unsent === 'function') {
+      const u = unsent(), ks = Object.keys(u);
+      add('この端末に残っている記録（全員）', null, ks.length ? ks.map(k => `生徒番号 …${String(u[k].sid).slice(-3)}：◯△☓ ${u[k].judge}件・本番 ${u[k].exam}件`).join('、') + '（その生徒番号でログインすると送られます）' : 'なし');
+    }
+
     if (role === 'student') {
       t = t0();
       const r = await api('getResults');
@@ -243,8 +252,10 @@
       add('生徒は教室長の操作を使えない', adm.status !== 'ok', adm.message || '使えてしまいました');
       const lv = lsGet(LEVELS_KEY + ':' + S.auth.studentId) || {};
       add('選んだレベル（この端末）', null, Object.keys(lv).length ? Object.entries(lv).map(([k, v]) => `${k}：${v || 'なし'}`).join('、') : 'まだ選んでいません（本冊を開くと選ぶ画面が出ます）');
-      const pend = (lsGet(PENDING_KEY) || []).length;
-      add('送れていない記録', pend === 0, pend ? `${pend} 件が端末に残っています（通信がもどると自動で送ります）` : 'なし');
+      // v14：先頭の0がちがう番号も、自分の記録として数える
+      const mine = r0 => typeof sidKey === 'function' ? sidKey(r0.sid) === sidKey(S.auth.studentId) : r0.sid === S.auth.studentId;
+      const pj = (lsGet(PENDING_KEY) || []).filter(mine).length, pe = (lsGet(EXAM_KEY) || []).filter(mine).length;
+      add('送れていない記録（自分）', pj + pe === 0, pj + pe ? `◯△☓ ${pj} 件・本番の点数 ${pe} 件が端末に残っています（画面の「今すぐ送る」で送れます。ブラウザのデータは消さないでください）` : 'なし');
     } else {
       t = t0();
       const a = await api('adminProblems');

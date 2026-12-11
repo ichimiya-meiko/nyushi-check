@@ -1,5 +1,7 @@
 /**
  * 入試問題チェック（nyushi-check） GAS バックエンド
+ * v10（生徒番号の先頭の0をそろえる：001234567 と 1234567 を同じ生徒として扱う（ログイン・通行証・記録・生徒の様子）。
+ *     記録は生徒シートに書いてある番号で書く。前の形の番号で書かれた記録も、同じ生徒の記録として読む）
  * v9（県模試：本番モード。問題マスタに「小問名・小問配点・記述・選択」の列。本番の点数を「本番記録」シートに記録（saveExam）し、
  *     生徒の getResults と教室長の「生徒の様子」で返す。教材の画像の種類に「解答用紙」（_kaitouyoushi）。教科はセクションごとに持てる）
  * v8（10段階のレベル：問題マスタの「小問レベル」（例 2,2,3）と「小問位置」（画像の中の小問の上の位置。0〜1）。レベル選択は 1〜10 の数（例 3,4,5）も記録。
@@ -27,7 +29,7 @@
  * ・パスワードは Settings にハッシュ（SHA-256）で置く。平文で書かれていたら、次に使うときにハッシュにして平文を消す。
  */
 
-const VERSION = 9;
+const VERSION = 10;
 const TZ = 'Asia/Tokyo';
 
 /* シートと見出し。生徒シートの A〜E 列は、本文分析ノートの Students シートと同じ並び（そのまま貼れる） */
@@ -221,9 +223,17 @@ function sign(body, fingerprint) {
   return hex(Utilities.computeHmacSha256Signature(msg, tokenSecret(), Utilities.Charset.UTF_8));
 }
 
+/* v10：生徒番号は、数字だけなら先頭の0を除いてくらべる（001234567 と 1234567 は同じ生徒） */
+function sidKey(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^\d+$/.test(s) ? (s.replace(/^0+/, '') || '0') : s;
+}
+function sameSid(a, b) { const k = sidKey(a); return k !== '' && k === sidKey(b); }
+function studentRow(id) { return rows('生徒').find(s => sameSid(s['生徒ID'], id) && isActive(s['有効'])); }
+
 function fingerprintOf(role, id) {
   if (role === 'student') {
-    const r = rows('生徒').find(s => s['生徒ID'].trim() === id && isActive(s['有効']));
+    const r = studentRow(id);
     return r ? 'pin:' + normPin(r['PIN']) : '';
   }
   if (role === 'teacher') return activeTeachers().indexOf(id) >= 0 ? passHash('teacherPass') : '';
@@ -246,6 +256,8 @@ function verifyToken(token, role) {
   if (!p || roles.indexOf(p.r) < 0 || !TOKEN_LIFE[p.r] || Date.now() - Number(p.t) > TOKEN_LIFE[p.r]) throw bad();
   const fp = fingerprintOf(p.r, String(p.id));
   if (!fp || sign(m[1], fp) !== m[2]) throw bad();
+  // v10：生徒は、生徒シートに書いてある番号で記録する（前の形の番号の通行証でも、同じ生徒なら使える）
+  if (p.r === 'student') return { role: p.r, id: String(studentRow(String(p.id))['生徒ID']).trim() };
   return { role: p.r, id: String(p.id) };
 }
 
@@ -477,11 +489,12 @@ function login(req) {
     const id = String(req.studentId || '').trim();
     const pin = String(req.pin || '').trim();
     if (!id || !/^\d{4}$/.test(pin)) throw userError('生徒番号と、4けたの PIN を入れてください。', 'login');
-    assertNotLocked('student', id);
-    const r = rows('生徒').find(s => s['生徒ID'].trim() === id && isActive(s['有効']));
+    assertNotLocked('student', sidKey(id));
+    const r = studentRow(id);
     if (r && !String(r['PIN']).trim()) throw userError('PIN がまだ決まっていません。先生に伝えてください。', 'login');
-    if (!r || normPin(r['PIN']) !== pin) addFail('student', id, '生徒番号か PIN がちがいます。');
-    return { token: makeToken('student', id), studentId: id, name: r['名前'], grade: String(r['学年']).trim() };
+    if (!r || normPin(r['PIN']) !== pin) addFail('student', sidKey(id), '生徒番号か PIN がちがいます。');
+    const sid = String(r['生徒ID']).trim();  // v10：生徒シートの番号で返す
+    return { token: makeToken('student', sid), studentId: sid, name: r['名前'], grade: String(r['学年']).trim() };
   }
   if (role === 'admin') {
     const h = passHash('adminPass');
@@ -593,7 +606,7 @@ function saveResults(req) {
   const session = String(req.sessionId || '').slice(0, 60);
   const sec = Math.max(0, Math.min(86400, Math.round(Number(req.seconds) || 0)));
   return withLock(() => {
-    const mine = rows('学習記録').filter(x => x['生徒ID'].trim() === sid);
+    const mine = rows('学習記録').filter(x => sameSid(x['生徒ID'], sid));
     const have = {}, count = {};
     mine.forEach(x => { have[x['記録ID'].trim()] = true; const p = String(x['問題ID']).trim(); count[p] = (count[p] || 0) + 1; });
     const now = stamp(), add = [];
@@ -612,7 +625,7 @@ function saveResults(req) {
 function getResults(req) {
   const sid = req.who.id;
   const latest = {};
-  rows('学習記録').filter(x => x['生徒ID'].trim() === sid).forEach(x => {
+  rows('学習記録').filter(x => sameSid(x['生徒ID'], sid)).forEach(x => {
     const pid = normId(x['問題ID']);
     if (!pid || JUDGES.indexOf(x['判定']) < 0) return;
     const o = latest[pid] || (latest[pid] = { judge: '', at: '', count: 0 });
@@ -626,7 +639,7 @@ function getResults(req) {
 
 function levelsOf(sid) {
   const o = {};
-  rows('レベル選択').filter(r => String(r['生徒ID']).trim() === sid).forEach(r => {
+  rows('レベル選択').filter(r => sameSid(r['生徒ID'], sid)).forEach(r => {
     o[String(r['教材ID']).trim().toUpperCase() + '-' + String(r['セクションID']).trim().toUpperCase()] = String(r['レベル']).trim();
   });
   return o;
@@ -643,7 +656,7 @@ function saveLevels(req) {
     ? raw.split(/[^\d]+/).map(Number).filter(n => n >= 1 && n <= 10).filter((n, i, a) => a.indexOf(n) === i).sort((a, b) => a - b).join(',')
     : LEVELS.filter(l => raw.indexOf(l) >= 0).join('');
   return withLock(() => {
-    const r = rows('レベル選択').find(x => String(x['生徒ID']).trim() === sid && String(x['教材ID']).trim().toUpperCase() === mat && String(x['セクションID']).trim().toUpperCase() === sec);
+    const r = rows('レベル選択').find(x => sameSid(x['生徒ID'], sid) && String(x['教材ID']).trim().toUpperCase() === mat && String(x['セクションID']).trim().toUpperCase() === sec);
     const obj = { '生徒ID': sid, '教材ID': mat, 'セクションID': sec, 'レベル': lv, '更新日時': stamp() };
     if (r) updateObj('レベル選択', r, obj); else appendObj('レベル選択', obj);
     return { levels: lv };
@@ -659,15 +672,15 @@ function adminStudents() {
   rows('学習記録').forEach(x => {
     const sid = String(x['生徒ID']).trim(), pid = normId(x['問題ID']);
     if (!sid || !pid || JUDGES.indexOf(x['判定']) < 0) return;
-    const k = sid + '|' + pid, o = latest[k];
-    if (!o || x['日時'] >= o.at) latest[k] = { at: x['日時'], judge: x['判定'], sid: sid, pid: pid };
+    const k = sidKey(sid) + '|' + pid, o = latest[k];
+    if (!o || x['日時'] >= o.at) latest[k] = { at: x['日時'], judge: x['判定'], sid: sidKey(sid), pid: pid };
   });
   const st = {};
   rows('生徒').filter(s => String(s['生徒ID']).trim() && isActive(s['有効'])).forEach(s => {
-    st[String(s['生徒ID']).trim()] = { id: String(s['生徒ID']).trim(), name: s['名前'], grade: String(s['学年']).trim(), levels: {}, k: { '◯': 0, '△': 0, '☓': 0 }, hon: {}, last: '' };
+    st[sidKey(s['生徒ID'])] = { id: String(s['生徒ID']).trim(), name: s['名前'], grade: String(s['学年']).trim(), levels: {}, k: { '◯': 0, '△': 0, '☓': 0 }, hon: {}, last: '' };
   });
   rows('レベル選択').forEach(r => {
-    const o = st[String(r['生徒ID']).trim()];
+    const o = st[sidKey(r['生徒ID'])];
     if (o) o.levels[String(r['教材ID']).trim().toUpperCase() + '-' + String(r['セクションID']).trim().toUpperCase()] = String(r['レベル']).trim();
   });
   Object.keys(latest).forEach(k => {
@@ -694,7 +707,7 @@ function adminStudents() {
     if (b.subLv) b.subLv.forEach(l => { t[String(l)] = (t[String(l)] || 0) + 1; });
     else t[b.level] = (t[b.level] || 0) + b.sub;
   });
-  Object.keys(st).forEach(k => { st[k].exams = examsOf(k); });  // v9：本番の点数
+  Object.keys(st).forEach(k => { st[k].exams = examsOf(st[k].id); });  // v9：本番の点数
   return { students: Object.keys(st).map(k => st[k]), totals: totals, materials: materials() };
 }
 
@@ -1471,7 +1484,7 @@ function saveExam(req) {
   const rid = String(req.recordId || '').trim().slice(0, 60) || Utilities.getUuid();
   const sec2 = Math.max(0, Math.min(86400, Math.round(Number(req.seconds) || 0)));
   return withLock(() => {
-    const mine = rows('本番記録').filter(x => String(x['生徒ID']).trim() === sid);
+    const mine = rows('本番記録').filter(x => sameSid(x['生徒ID'], sid));
     if (mine.some(x => String(x['記録ID']).trim() === rid)) return { saved: 0, exams: examsOf(sid) };
     const n = mine.filter(x => String(x['教材ID']).trim().toUpperCase() === mat && String(x['セクションID']).trim().toUpperCase() === sec).length + 1;
     appendObj('本番記録', { '記録ID': rid, '日時': stamp(), '生徒ID': sid, '教材ID': mat, 'セクションID': sec, '点数': String(score), '満点': String(full),
@@ -1483,7 +1496,7 @@ function saveExam(req) {
 
 /** その生徒の本番の記録（古い順） */
 function examsOf(sid) {
-  return rows('本番記録').filter(x => String(x['生徒ID']).trim() === sid).map(x => ({
+  return rows('本番記録').filter(x => sameSid(x['生徒ID'], sid)).map(x => ({
     mat: String(x['教材ID']).trim().toUpperCase(), sec: String(x['セクションID']).trim().toUpperCase(), score: Number(x['点数']) || 0, full: Number(x['満点']) || 0,
     count: Number(x['何回目']) || 0, at: String(x['日時']), seconds: Number(x['経過秒']) || 0, inTime: String(x['時間内']).toUpperCase() !== 'FALSE',
     detail: String(x['内訳'] || ''), sel: String(x['選択'] || '')

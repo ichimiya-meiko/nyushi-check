@@ -196,9 +196,9 @@ body.zoomed{overflow:hidden}
 
 <script>
 /* ===== 設定 ===== */
-const VERSION=13;
+const VERSION=14;
 /* この画面が使う GAS の版 */
-const SERVER_VERSION=9;
+const SERVER_VERSION=10;
 /* ↓ GAS を「ウェブアプリ」として公開したときの URL（docs/setup.md 手順7） */
 const API_URL='https://script.google.com/macros/s/AKfycbxXiXnV1qc8DU4svShC-NjX5jsiEN3395ArYjPIDkHmpNRVRd1Jm_PzPwRl6BHVxqck/exec';
 /* 出典（教材シートの出典 → Settings シートの sourceText → これ の順に使う） */
@@ -261,6 +261,21 @@ const shortPref=n=>String(n||'').replace(/(都|府|県)$/,'')||n;
 const mark=n=>MARK[n-1]||`(${n})`;
 const mmss=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
 const JP=/[ぁ-んァ-ヶ一-龥（）、。…]/;
+/* v14：生徒番号は、数字だけなら先頭の0を除いてくらべる（001234567 と 1234567 は同じ生徒。GAS v10 と同じ決まり） */
+const sidKey=v=>{const s=String(v==null?'':v).trim();return /^\d+$/.test(s)?(s.replace(/^0+/,'')||'0'):s};
+const mySid=r=>!!S.auth&&S.auth.role==='student'&&sidKey(r.sid)!==''&&sidKey(r.sid)===sidKey(S.auth.studentId);
+
+/* v14：送れていない記録の表示。生徒は自分の件数と「今すぐ送る」、ログイン画面はこの端末に残っている番号（下3けた）ごとの件数 */
+function vUnsent(){
+ const u=unsent(),ks=Object.keys(u);if(!ks.length)return '';
+ const n=x=>[x.judge?`◯△☓ ${x.judge}件`:'',x.exam?`本番の点数 ${x.exam}件`:''].filter(Boolean).join('・');
+ if(S.auth&&S.auth.role==='student'&&!S.preview){
+  const x=u[sidKey(S.auth.studentId)];if(!x||(flushing&&!S.saveWarn))return '';
+  return `<div class="warn stack" role="status"><div><b>未送信 ${x.judge+x.exam}件</b>（${n(x)}）。この端末に残してあります。消さずに、通信できるところでこのまま待ってください。</div><button class="btn small" data-act="flushNow">今すぐ送る</button></div>`;
+ }
+ if(S.screen==='login')return `<div class="warn" role="status"><b>この端末に、まだ送れていない記録があります。</b><br>${ks.map(k=>`生徒番号 ${esc(maskSid(u[k].sid))}：${n(u[k])}`).join('<br>')}<br>その生徒番号でログインすると、自動で送られます。ブラウザのデータは消さないでください。</div>`;
+ return '';
+}
 
 /* ===== 通信 ===== */
 async function api(action,payload={},waitMs=60000){
@@ -413,49 +428,49 @@ const imgBox=(id,alt)=>{const u=IMG.get(id);if(u)return `<img src="${u}" alt="${
 /* ===== ◯△☓ の記録（まとめて送る。送れなかったものは端末にとっておき、あとで送る） ===== */
 let flushing=false;
 const pending=()=>lsGet(PENDING_KEY)||[];
+/* v14：この端末に残っている、まだ送れていない記録（生徒番号ごと） */
+function unsent(){
+ const o={};
+ const add=(r,k)=>{const id=sidKey(r&&r.sid);if(!id)return;const x=o[id]||(o[id]={sid:String(r.sid),judge:0,exam:0});x[k]++};
+ (pending()||[]).forEach(r=>add(r,'judge'));(lsGet(EXAM_KEY)||[]).forEach(r=>add(r,'exam'));
+ return o;
+}
+const maskSid=v=>{const s=String(v||'');return s.length>3?'…'+s.slice(-3):s};
+let flushTimer=0;
+function retryLater(ms){clearTimeout(flushTimer);flushTimer=setTimeout(flush,ms)}
 async function flush(){
- if(flushing||!S.auth||S.auth.role!=='student')return;
+ if(flushing||!S.auth||S.auth.role!=='student'||S.preview)return;
  flushing=true;
+ let warn='';
  try{
   for(;;){
-   const q=pending().filter(r=>r.sid===S.auth.studentId);if(!q.length)break;
+   const q=pending().filter(mySid);if(!q.length)break;
    const ses=q[0].sessionId,grp=q.filter(r=>r.sessionId===ses).slice(0,100);
    try{await api('saveResults',{sessionId:ses,seconds:grp[0].seconds||0,records:grp.map(r=>({recordId:r.recordId,problemId:r.problemId,judge:r.judge}))})}
    catch(e){
     if(e.code==='auth'||e.code==='class'){handleError(e);render();return}
-    if(/通信|返事|混み合/.test(e.message)){S.saveWarn='記録をまだ送れていません。通信がもどると、自動で送ります。';render();setTimeout(flush,15000);return}
+    /* v14：どんなエラーでも記録は消さない（端末に残して、あとで送り直す） */
+    warn=/通信|返事|混み合/.test(e.message)?'記録をまだ送れていません。通信がもどると、自動で送ります。':`記録をまだ送れていません（サーバーの返事：${e.message}）。記録はこの端末に残してあり、あとで自動で送り直します。`;
+    retryLater(/通信|返事|混み合/.test(e.message)?15000:60000);break;
    }
    const sent=new Set(grp.map(r=>r.recordId));
    lsSet(PENDING_KEY,pending().filter(x=>!sent.has(x.recordId)));
   }
-  /* v13：本番の点数 */
-  for(const x of (lsGet(EXAM_KEY)||[]).filter(r=>r.sid===S.auth.studentId)){
+  /* v13：本番の点数（v14：1件送れなくても消さずに残し、次の点数へ進む） */
+  for(const x of (lsGet(EXAM_KEY)||[]).filter(mySid)){
    try{const j=await api('saveExam',{recordId:x.recordId,mat:x.mat,sec:x.sec,score:x.score,full:x.full,seconds:x.seconds,inTime:x.inTime,detail:x.detail,sel:x.sel});if(j.exams)S.exams=j.exams}
-   catch(e){if(e.code==='auth'||e.code==='class'){handleError(e);render();return}if(/通信|返事|混み合/.test(e.message)){S.saveWarn='本番の点数をまだ送れていません。通信がもどると、自動で送ります。';render();setTimeout(flush,15000);return}}
+   catch(e){
+    if(e.code==='auth'||e.code==='class'){handleError(e);render();return}
+    const net=/通信|返事|混み合/.test(e.message);
+    warn=warn||(net?'本番の点数をまだ送れていません。通信がもどると、自動で送ります。':`本番の点数をまだ送れていません（サーバーの返事：${e.message}）。点数はこの端末に残してあり、あとで自動で送り直します。`);
+    retryLater(net?15000:60000);if(net)break;continue;
+   }
    lsSet(EXAM_KEY,(lsGet(EXAM_KEY)||[]).filter(r=>r.recordId!==x.recordId));
   }
-  if(S.saveWarn){S.saveWarn='';render()}
- }finally{flushing=false}
+  S.saveWarn=warn;
+ }finally{flushing=false;render()}
 }
 
-/* ===== 問題用紙（セット） ===== */
-function openSet(ids,title,back){
- ids=ids.slice(0,30);if(!ids.length)return;
- S.set={ids,title,back,phase:'solve',sessionId:uuid(),start:0,pausedAt:0,pausedTotal:0,hide:false,judges:{},loading:true,ansLoading:false,err:'',result:null,exam:!!back?.exam,examSel:[],timeUp:false};
- S.screen='set';S.error='';S.note='';render();scrollTo(0,0);
- startLoad(S.set);
-}
-function startLoad(set){
- set.loading=true;set.err='';
- const wd=setTimeout(()=>{if(S.set===set&&set.loading){set.loading=false;set.ids.forEach(id=>{if(!IMG.get(id)&&!IMGERR.has(id))IMGERR.set(id,'90秒たっても画像がとどきませんでした。「もう一度読みこむ」を押してください。')});render()}},90000);
- const first=!set.start;
- loadImages(set.ids,()=>{if(S.set===set){if(first&&!set.start&&set.ids.some(id=>IMG.get(id))){set.start=Date.now();tick()}render()}})
-  .then(()=>{clearTimeout(wd);if(S.set!==set)return;set.loading=false;if(!set.start){set.start=Date.now();tick()}
-   const bad=set.ids.filter(id=>IMGERR.has(id)).length;if(bad)set.err=`${bad}問の画像を読みこめませんでした。理由はそれぞれの問題に出ています。`;render()})
-  .catch(e=>{clearTimeout(wd);if(S.set!==set)return;set.loading=false;if(e.code==='auth'||e.code==='class')handleError(e);else set.err=e.message;render()});
-}
-function elapsed(){const s=S.set;if(!s||!s.start)return 0;const now=s.pausedAt||Date.now();return (now-s.start-s.pausedTotal)/1000}
-let tickTimer=null;
 /* v13：本番モードは 50分から減っていく（0 をこえたら ＋ で、こえた時間） */
 const timerText=s=>{if(s.hide)return '--:--';if(!s.exam)return mmss(elapsed());const r=EXAM_SEC-elapsed();return r>=0?mmss(r):'＋'+mmss(-r)};
 function tick(){clearInterval(tickTimer);tickTimer=setInterval(()=>{const el=document.getElementById('tv');if(!S.set||S.screen!=='set'){clearInterval(tickTimer);return}
@@ -727,7 +742,7 @@ function render(){
  else if(S.preview)hr.innerHTML=`<span>教室長（生徒画面の確認）</span><button class="btn small" data-act="endPreview">教室長画面へ</button>`;
  else hr.innerHTML=`<span>${S.auth.role==='admin'?'教室長':esc(S.auth.name)+' さん'}</span><button class="btn small" data-act="logout">ログアウト</button>`;
  const m=document.getElementById('main');
- const top=(S.verWarn?`<div class="warn" role="alert">${esc(S.verWarn)}</div>`:'')+(S.saveWarn?`<div class="warn">${esc(S.saveWarn)}</div>`:'')+(S.error?`<div class="err" role="alert">${esc(S.error)}</div>`:'')+(S.note?`<div class="note" role="status">${esc(S.note)}</div>`:'');
+ const top=vUnsent()+(S.verWarn?`<div class="warn" role="alert">${esc(S.verWarn)}</div>`:'')+(S.saveWarn?`<div class="warn">${esc(S.saveWarn)}</div>`:'')+(S.error?`<div class="err" role="alert">${esc(S.error)}</div>`:'')+(S.note?`<div class="note" role="status">${esc(S.note)}</div>`:'');
  let body='';
  if(S.screen==='login')body=vLogin();
  else if(S.busy&&!S.problems&&S.screen!=='admin')body=loadingBox('問題を読みこんでいます…');
@@ -1173,6 +1188,7 @@ document.addEventListener('click',e=>{
   case 'pause':pauseToggle();break;
   case 'hideTimer':S.set.hide=!S.set.hide;render();break;
   case 'check':checkAnswers();break;
+  case 'flushNow':S.saveWarn='';clearTimeout(flushTimer);flush();render();break;
   case 'reloadImgs':if(S.set){S.set.ids.forEach(id=>IMGERR.delete(id));startLoad(S.set);render()}break;
   case 'judge':setJudge(el.dataset.id,v);break;
   case 'saveSet':saveSet();break;
