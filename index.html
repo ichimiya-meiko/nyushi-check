@@ -196,7 +196,7 @@ body.zoomed{overflow:hidden}
 
 <script>
 /* ===== 設定 ===== */
-const VERSION=14;
+const VERSION=15;
 /* この画面が使う GAS の版 */
 const SERVER_VERSION=10;
 /* ↓ GAS を「ウェブアプリ」として公開したときの URL（docs/setup.md 手順7） */
@@ -471,6 +471,24 @@ async function flush(){
  }finally{flushing=false;render()}
 }
 
+/* ===== 問題用紙（セット） ===== */
+function openSet(ids,title,back){
+ ids=ids.slice(0,30);if(!ids.length)return;
+ S.set={ids,title,back,phase:'solve',sessionId:uuid(),start:0,pausedAt:0,pausedTotal:0,hide:false,judges:{},loading:true,ansLoading:false,err:'',result:null,exam:!!back?.exam,examSel:[],timeUp:false};
+ S.screen='set';S.error='';S.note='';render();scrollTo(0,0);
+ startLoad(S.set);
+}
+function startLoad(set){
+ set.loading=true;set.err='';
+ const wd=setTimeout(()=>{if(S.set===set&&set.loading){set.loading=false;set.ids.forEach(id=>{if(!IMG.get(id)&&!IMGERR.has(id))IMGERR.set(id,'90秒たっても画像がとどきませんでした。「もう一度読みこむ」を押してください。')});render()}},90000);
+ const first=!set.start;
+ loadImages(set.ids,()=>{if(S.set===set){if(first&&!set.start&&set.ids.some(id=>IMG.get(id))){set.start=Date.now();tick()}render()}})
+  .then(()=>{clearTimeout(wd);if(S.set!==set)return;set.loading=false;if(!set.start){set.start=Date.now();tick()}
+   const bad=set.ids.filter(id=>IMGERR.has(id)).length;if(bad)set.err=`${bad}問の画像を読みこめませんでした。理由はそれぞれの問題に出ています。`;render()})
+  .catch(e=>{clearTimeout(wd);if(S.set!==set)return;set.loading=false;if(e.code==='auth'||e.code==='class')handleError(e);else set.err=e.message;render()});
+}
+function elapsed(){const s=S.set;if(!s||!s.start)return 0;const now=s.pausedAt||Date.now();return (now-s.start-s.pausedTotal)/1000}
+let tickTimer=null;
 /* v13：本番モードは 50分から減っていく（0 をこえたら ＋ で、こえた時間） */
 const timerText=s=>{if(s.hide)return '--:--';if(!s.exam)return mmss(elapsed());const r=EXAM_SEC-elapsed();return r>=0?mmss(r):'＋'+mmss(-r)};
 function tick(){clearInterval(tickTimer);tickTimer=setInterval(()=>{const el=document.getElementById('tv');if(!S.set||S.screen!=='set'){clearInterval(tickTimer);return}

@@ -1,5 +1,5 @@
 /*
- * 入試問題チェック 動作確認スクリプト（v14 用。サーバー（GAS）は v10）
+ * 入試問題チェック 動作確認スクリプト（v15 用。サーバー（GAS）は v10）
  *
  * 使い方
  *   1. Chrome で入試問題チェックを開き、ログインする（教室長でも、テスト生徒 T01 でもよい）。
@@ -22,6 +22,7 @@
  *   ・v4：本冊（241問・21単元・レベル ◎85 ○63 △44 ▲49・小問468）がそろっているか。1番の問題と答え・解説の画像がとどくか
  *   ・v6：全国精選2025 本冊・公立編（229問・21単元・レベル ◎65 ○76 △38 ▲50・小問451）がそろっているか。229番の画像がとどくか
  *   ・v5：本冊の1単元ぶん（26〜30番）の画像が、理由つきで全部とどくか（とどかない問題があれば、その理由を出す）
+ *   ・v15：問題用紙を開く仕組み（openSet・startLoad・elapsed など）が画面にそろっているか（v14 で消えて、問題用紙が開かなかったため）
  *   ・v14：生徒番号の先頭の0（001234567 と 1234567）を同じ生徒として扱うか。この端末に送れていない記録（◯△☓・本番の点数）が、生徒番号ごとに何件あるか
  *   ・v13：県模試2025 第4回（国語5・数学6・英語5・理科7・社会6 の大問、小問198）。教科ごとの満点（50点。理科は小問の合計55で、5〜7から2題）、
  *         自分で判定する小問、解答用紙6枚、英語のリスニングページと放送文。国語の教科があるか。本番の記録（getResults の exams）が読めるか
@@ -46,7 +47,7 @@
     if (typeof S === 'undefined' || typeof api !== 'function') { console.error('入試問題チェックの画面で実行してください。'); return; }
     if (!S.auth) { console.error('先にログインしてください。'); return; }
     const role = S.auth.role;
-    add('画面の版', VERSION === 14, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
+    add('画面の版', VERSION === 15, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
     const saved = lsGet(LOGIN_KEY) || {};
     add('ログインを覚えている', !!(saved.auth && saved.auth.token && saved.classCode), saved.auth && saved.auth.token ? '次から自動で入ります' : 'この端末には覚えていません');
 
@@ -236,6 +237,10 @@
       add('ログインなしでは画像を返さない', n2.status !== 'ok', n2.message || '返してしまいました');
     } else add('熊本県の問題', false, '熊本県の問題が見つかりません（画像か答えがまだ？）');
 
+    // v15：問題用紙を開く・読みこむ・時間をはかる仕組みがそろっているか（1つでもないと、押しても問題用紙が開かない）
+    { const need = ['openSet', 'startLoad', 'elapsed', 'tick', 'loadImages', 'loadAnswers', 'leaveSet', 'checkAnswers', 'saveSet', 'flush', 'render', 'vSet'];
+      const miss = need.filter(n => { try { return typeof eval(n) !== 'function'; } catch (e) { return true; } });
+      add('問題用紙を開く仕組み', miss.length === 0, miss.length ? 'ありません：' + miss.join('・') : need.length + ' 個そろっています'); }
     // v14：生徒番号の先頭の0をそろえる決まり（画面の sidKey）と、この端末に残っている記録（ほかの生徒の分も。番号は下3けただけ）
     add('生徒番号の先頭の0', typeof sidKey === 'function' && sidKey('001234567') === sidKey('1234567') && sidKey('1234567') !== sidKey('12345670'),
       typeof sidKey === 'function' ? '001234567 と 1234567 を同じ生徒として扱います' : 'sidKey がありません（index.html が v14 か確かめてください）');
@@ -261,7 +266,7 @@
       const a = await api('adminProblems');
       const c = f => a.problems.filter(f).length;
       add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 + 29, `（これまでの 1728 ＋ 県模試 29 ＝ 1757 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
-      add('英語の台本・マーク', c(p => p.hasDaihon) === 27 && c(p => p.mat === 'ZE24' && p.mark) === 43 && c(p => p.mat === 'ZE23' && p.mark) === 66, `台本の画像 ${c(p => p.hasDaihon)}（14 + 13 = 27）／マークのある問題 2024 ${c(p => p.mat === 'ZE24' && p.mark)}（43）・2023 ${c(p => p.mat === 'ZE23' && p.mark)}（66）`);
+      add('英語の台本・マーク', c(p => p.hasDaihon) === 28 && c(p => p.mat === 'ZE24' && p.mark) === 43 && c(p => p.mat === 'ZE23' && p.mark) === 66, `台本の画像 ${c(p => p.hasDaihon)}（14 + 13 + 県模試 1 = 28）／マークのある問題 2024 ${c(p => p.mat === 'ZE24' && p.mark)}（43）・2023 ${c(p => p.mat === 'ZE23' && p.mark)}（66）`);
       try { t = t0(); const st = await api('adminStudents'); add('生徒の様子', true, `${st.students.length} 人（${ms(t)} ms）`); } catch (e) { add('生徒の様子', false, e.message); }
       add('試作の行', !a.oldRows, a.oldRows ? `${a.oldRows} 行残っています（resetTrial を実行してください）` : '残っていません');
       const notReady = a.problems.filter(p => !p.ready).map(p => p.id);

@@ -44,6 +44,7 @@
 - v7〜：問題・答えの画像を押すと、画面いっぱいに大きく見られる（数学も。＋／－で 100〜400%、Esc・とじる）。
 
 - v14〜：**生徒番号の先頭の0をそろえる**（GAS v10）。数字だけの生徒番号は先頭の0を除いてくらべる（GAS の sidKey・sameSid、画面の sidKey。`001234567` と `1234567` は同じ生徒）。ログイン・通行証（前の形の番号の通行証も使える）・学習記録・本番記録・レベル選択・生徒の様子のすべて。新しい記録は生徒シートに書いてある番号で書く。2026/12 に生徒1人の番号を 001234567→1234567 に書きかえたとき、通行証が切れて記録がタブレットに残ったまま送れなくなったため。
+- v15：**v14 で問題用紙を開く部分（openSet・startLoad・elapsed・tickTimer）を消してしまい、問題用紙が開かなかった**ので、v13 と同じ形にもどした（2026/12 生徒の「押しても変わらない」）。**直すときは、置きかえる範囲を関数の中だけにしぼり、前の版との diff で、消えた行が意図したものだけか必ず確かめる。版を出す前に、生徒の流れ（教科→教材→県・単元・本冊の問題用紙→答え合わせ→記録、本番モード）を画面で通して確かめる。** console-check.js に「問題用紙を開く仕組み」の行。
 - v14〜：**記録を消さない**。flush はどんなエラーでも端末の記録を消さない（通信 15秒・それ以外 60秒で送り直す。本番の点数は1件ずつ、送れないものを残して次へ）。生徒の画面に「未送信 ○件」と「今すぐ送る」、ログイン画面にこの端末に残っている記録を番号の下3けたごとに出す。
 - v13〜：**県模試**（熊本。主催者の許諾あり）「県模試2025 ＞ 第4回（12月7日）」5教科29問（KM25-4K/4S/4E/4R/4C-001〜。セクションID＝回＋教科の記号 K国語・S数学・E英語・R理科・C社会。小問198。出典「出典：2025年度 第4回 県模試（県模試事務局）」）。同じ教材ID でもセクションごとに教科を持つ（importHon の教科の書きかえは同じ教材・セクションだけ。画面の allMats は教材ID＋教科で1つの教材）。第1〜3回・第5回は同じ形で足す（画面の KM_DATE に日付）。
 - v13〜：**国語**（縦書き）はページの形のまま、右から読む。2ページ以上は右のページを上に。単元名は「大問1」…（画面は「1. 」を重ねない）。
@@ -62,7 +63,7 @@
 - v9〜：反映は教室長のパソコンの `%USERPROFILE%\nyushi-check-deploy\nyushi-deploy.ps1`（cowork-deploy.md の手順を PowerShell にしたもの）で `& "$env:USERPROFILE\nyushi-check-deploy\nyushi-deploy.ps1" 番号`。deploy.json と job.json の形は変えない。報告には Cowork への指示文の代わりにこの命令を書く。
 - v8〜：**反映の自動化（Cowork）**。教室長は「ダウンロードフォルダの nyushi-check_vXX.zip を反映してください」と1行送るだけ。Cowork は zip の `docs/cowork-deploy.md` と `deploy.json` のとおりに、GAS（clasp 2.4.2 で push → `clasp deploy -i <今のデプロイID>` で新バージョン。URL は変えない）→ 画像（ドライブ パソコン版の同期フォルダへ robocopy）→ 登録（取り込み待ちフォルダ＋合図）→ 画面（GitHub ichimiya-meiko/nyushi-check に push、GitHub Pages）→ 報告（OK/NG の表）の順に行う。初回の準備は `docs/cowork-setup.md`。
 - v8〜：Cowork の決まり：失敗したら止まって報告／データを消す関数（resetTrial など）・ドライブのファイルの削除・新しいデプロイ・戻す操作は自分でしない（戻す命令は報告に書くだけ）／数学 886問と学習記録を消さない／パスワード・教室コード・PIN・.clasprc.json にふれない／画像・CSV は GitHub に入れない。
-- v8〜：版の zip の形：`index_vXX.html`・`deploy.json`（release・index・gas{file,version} か null・images[{src,dest,files}]・jobs[{job,files}]・repoFiles・commitMessage・newMaterials）・`gas/`・`docs/`・`tools/`・`CLAUDE.md`・`.gitignore`（ここまでが GitHub に入る）・`images/`・`data/`（入れない）・`00_READ_ME_FIRST.md`。
+- v8〜：版の zip の形：`index_vXX.html`・`deploy.json`（release・index・indexVersion（画面の VERSION の数。反映のスクリプトが公開ページの `const VERSION=数;` を確かめる）・gas{file,version} か null・images[{src,dest,files}]・jobs[{job,files}]・repoFiles・commitMessage・newMaterials）・`gas/`・`docs/`・`tools/`・`CLAUDE.md`・`.gitignore`（ここまでが GitHub に入る）・`images/`・`data/`（入れない）・`00_READ_ME_FIRST.md`。
 - v8〜：取り込み指示（`data/vXX.job.json`）：id・needGas・wait[{folder,pattern,count}]（画像の同期待ち）・steps（importHon{csv,mat,sec,matName,secName,subject,source} と linkImages だけ）・expect（version・ready{教材-セクション:数}・totalReady・units・subs・levels・daihon・marks・audio・missingImages・sample[問題ID]）。
 
 ## 3. 著作権・データの置き場所（必ず守る）
@@ -144,6 +145,7 @@ ping / login / getProblemList（教材つき）/ getProblems（ids、まとめ�
 - **v12**（GAS v8 のまま・gas null）：社会 全国精選2025 本冊・公立編 135問・これまでの教材の切れを直した画像の差しかえ。
 - **v13**（GAS v9）：県模試2025 第4回（5教科29問）・国語・本番モード・本番の記録・解答用紙。
 - **v14**（GAS v10）：生徒番号の先頭の0をそろえる・未送信の表示・エラーでも記録を消さない。
+- **v15**（GAS v10 のまま・gas null）：v14 で消えた問題用紙を開く部分をもどす・console-check に仕組みの確かめ・deploy.json に indexVersion。
 - 次：切り出しツール（pdf.js・四角く囲む・拡大プレビュー・番号の自動送り → saveCrop）。
 - v4：講師画面（単元別・県別の ◯△☓、△☓ 一覧）、宿題、生徒の宿題タブ。
 - v5：教室長画面（全生徒の挑戦数・◯ の割合・△☓ の数・宿題の提出状況）。
