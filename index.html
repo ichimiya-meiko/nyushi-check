@@ -196,7 +196,7 @@ body.zoomed{overflow:hidden}
 
 <script>
 /* ===== 設定 ===== */
-const VERSION=15;
+const VERSION=16;
 /* この画面が使う GAS の版 */
 const SERVER_VERSION=10;
 /* ↓ GAS を「ウェブアプリ」として公開したときの URL（docs/setup.md 手順7） */
@@ -227,7 +227,7 @@ const MAT_DEFAULT={
 };
 /* v13：県模試（KM25-4K-001 の「4K」＝第4回・国語）。セクションIDの回の数字・教科の記号から、教科・セクション名・出典の見本を作る */
 const KM_SUBJ={K:'国語',S:'数学',E:'英語',R:'理科',C:'社会'};
-const KM_DATE={4:'12月7日'};
+const KM_DATE={4:'12月7日',5:'1月11日'};
 const kmOf=(mat,sec)=>{const m=/^KM(\d{2})$/.exec(mat||''),t=/^(\d{1,2})([KSERC])$/.exec(sec||'');if(!m||!t)return null;return{year:2000+ +m[1],kai:+t[1],subject:KM_SUBJ[t[2]],secName:`第${t[1]}回${KM_DATE[t[1]]?`（${KM_DATE[t[1]]}）`:''}`,src:`出典：${2000+ +m[1]}年度 第${t[1]}回 県模試（県模試事務局）`}};
 /* v13：本番モード（1教科を通して解く時間・秒） */
 const EXAM_SEC=50*60;
