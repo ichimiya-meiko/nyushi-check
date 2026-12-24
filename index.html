@@ -202,7 +202,7 @@ body.zoomed{overflow:hidden}
 
 <script>
 /* ===== 設定 ===== */
-const VERSION=17;
+const VERSION=18;
 /* この画面が使う GAS の版 */
 const SERVER_VERSION=10;
 /* ↓ GAS を「ウェブアプリ」として公開したときの URL（docs/setup.md 手順7） */
@@ -581,7 +581,10 @@ async function printSheet(no){
   let u=MATIMG.get(k);if(!u){const j=await api('getMatImage',{mat:S.mat,sec:S.sec,kind:'解答用紙',no});u=await toUrl(j.image);MATIMG.set(k,u)}
   if(!w){openZoom(u,'解答用紙 '+no);return}
   const t=`解答用紙 ${matInfo().secName} ${no}`;
-  w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(t)}</title><style>@page{size:A3 landscape;margin:8mm}body{margin:0;font-family:sans-serif}img{width:100%;height:auto;display:block}.bar{padding:8px}@media print{.bar{display:none}}</style></head><body><div class="bar"><button onclick="print()" style="font-size:16px;padding:8px 16px">印刷する</button> A3 横で印刷すると、本番と同じ大きさになります。</div><img src="${u}" alt="${esc(t)}"></body></html>`);w.document.close();
+  /* v18：画像の向きに合わせる（たて長は A4 縦、横長は A3 横） */
+  const im=new Image();im.src=u;try{await im.decode()}catch(_){}
+  const tate=im.naturalHeight>im.naturalWidth;
+  w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(t)}</title><style>@page{size:${tate?'A4 portrait':'A3 landscape'};margin:8mm}body{margin:0;font-family:sans-serif}img{width:100%;height:auto;display:block}.bar{padding:8px}@media print{.bar{display:none}img{height:calc(100vh - 2px);object-fit:contain}}</style></head><body><div class="bar"><button onclick="print()" style="font-size:16px;padding:8px 16px">印刷する</button> ${tate?'A4 縦で印刷できます（大きく書きたいときは A3 縦）。':'A3 横で印刷すると、本番と同じ大きさになります。'}</div><img src="${u}" alt="${esc(t)}"></body></html>`);w.document.close();
  }catch(e){if(w)w.close();if(e.code==='auth'||e.code==='class')handleError(e);else S.error=e.message;render()}
 }
 function leaveSet(force){

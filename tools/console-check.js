@@ -1,5 +1,5 @@
 /*
- * 入試問題チェック 動作確認スクリプト（v17 用。サーバー（GAS）は v10）
+ * 入試問題チェック 動作確認スクリプト（v18 用。サーバー（GAS）は v10）
  *
  * 使い方
  *   1. Chrome で入試問題チェックを開き、ログインする（教室長でも、テスト生徒 T01 でもよい）。
@@ -22,6 +22,8 @@
  *   ・v4：本冊（241問・21単元・レベル ◎85 ○63 △44 ▲49・小問468）がそろっているか。1番の問題と答え・解説の画像がとどくか
  *   ・v6：全国精選2025 本冊・公立編（229問・21単元・レベル ◎65 ○76 △38 ▲50・小問451）がそろっているか。229番の画像がとどくか
  *   ・v5：本冊の1単元ぶん（26〜30番）の画像が、理由つきで全部とどくか（とどかない問題があれば、その理由を出す）
+ *   ・v18：大予想模試2025 第2回（英進館。国語5・数学6・英語4・理科4・社会6 の大問、小問175。英語のリスニングなし）。難易度 A・B・C、満点（英語 38点、ほか 50点）、
+ *         解答用紙（5教科 各1枚）、画像
  *   ・v17：大予想模試2025 第1回（英進館。国語5・数学6・英語4・社会6 の大問、小問130。理科なし・英語のリスニングなし）。
  *         小問ごとの難易度 A・B・C（小問レベル 1・2・3）、満点（国語・数学・社会 50点、英語 38点）、目標点の仕組み（TARGET_MATS・isTgt・tgtOn）、画像
  *   ・v16：県模試2025 第5回（国語5・数学6・英語5・理科8・社会6 の大問、小問190）。教科ごとの満点（50点。理科は小問の合計55で、5〜8から3題）、
@@ -221,6 +223,22 @@
         add('大予想模試の画像', ids.every(id => IMG.get(id)) && a.answers.every(x => x.kaisetsu), `国語3・数学2・英語2・社会6 の問題 ${ids.filter(id => IMG.get(id)).length}/4・答えと解説 ${a.answers.filter(x => x.kaisetsu).length}/4（${ms(t)} ms）`);
       } catch (e) { add('大予想模試の画像', false, e.message); }
     }
+    /* v18：大予想模試2025 第2回 */
+    { const d2 = k => dy.filter(p => p.sec === '2' + k), sum = (a, f) => a.reduce((x, p) => x + f(p), 0);
+      const w2 = { K: [5, 36, 50, '16,16,4'], S: [6, 31, 50, '14,13,4'], E: [4, 19, 38, '8,7,4'], R: [4, 42, 50, '21,16,5'], C: [6, 47, 50, '18,21,8'] };
+      const lv2 = k => [1, 2, 3].map(n => sum(d2(k), p => (p.subLv || []).filter(v => v === n).length)).join(','), pt2 = k => sum(d2(k), p => (p.subPts || []).reduce((x, y) => x + y, 0));
+      const m2 = list.materials.filter(m => m.mat === 'DY25' && /^2/.test(m.sec)), s2 = (list.matImages || []).filter(x => x.mat === 'DY25' && /^2/.test(x.sec) && x.kind === '解答用紙');
+      add('大予想模試2025 第2回', Object.keys(w2).every(k => d2(k).length === w2[k][0] && sum(d2(k), p => p.sub) === w2[k][1] && pt2(k) === w2[k][2] && lv2(k) === w2[k][3]) && m2.length === 5 && m2.every(m => m.secName === '第2回') && s2.length === 5,
+        Object.keys(w2).map(k => `${k} ${d2(k).length}問・小問${sum(d2(k), p => p.sub)}・${pt2(k)}点・A,B,C=${lv2(k)}`).join(' ／ ') + `（正しい A,B,C は ${Object.values(w2).map(x => x[3]).join(' / ')}）・教科 ${m2.length}/5・解答用紙 ${s2.length}/5`);
+      if (d2('K').length) {
+        t = t0();
+        try {
+          const ids = ['DY25-2K-003', 'DY25-2S-002', 'DY25-2E-004', 'DY25-2R-001', 'DY25-2C-006'];
+          ids.forEach(id => { if (!IMG.get(id)) IMGERR.delete(id); });
+          await loadImages(ids); const a = await api('getAnswers', { ids }), j = await api('getMatImage', { mat: 'DY25', sec: '2R', kind: '解答用紙', no: 1 });
+          add('大予想模試 第2回の画像', ids.every(id => IMG.get(id)) && a.answers.length === 5 && a.answers.every(x => x.kaisetsu) && !!j.image, `5教科の問題 ${ids.filter(id => IMG.get(id)).length}/5・答えと解説 ${a.answers.filter(x => x.kaisetsu).length}/5・理科の解答用紙 ${j.image ? 'あり' : 'なし'}（${ms(t)} ms）`);
+        } catch (e) { add('大予想模試 第2回の画像', false, e.message); }
+      } }
     const ke = km.find(p => p.id === 'KM25-4E-001'), ke5 = km.find(p => p.id === 'KM25-5E-001');
     add('県模試 英語のリスニング', !!ke && ke.audio === 'https://www.kumazemi.jp/kenmoshi/' && !!ke5 && ke5.audio === 'https://www.kumazemi.jp/kenmoshi/', `第4回 ${ke ? ke.audio || 'ページなし' : '問題がありません'}／第5回 ${ke5 ? ke5.audio || 'ページなし' : '問題がありません'}`);
     if (km.length) {
@@ -298,7 +316,7 @@
       t = t0();
       const a = await api('adminProblems');
       const c = f => a.problems.filter(f).length;
-      add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 + 29 + 30 + 21, `（これまでの 1787 ＋ 大予想模試 第1回 21 ＝ 1808 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
+      add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 + 29 + 30 + 21 + 25, `（これまでの 1808 ＋ 大予想模試 第2回 25 ＝ 1833 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
       add('英語の台本・マーク', c(p => p.hasDaihon) === 29 && c(p => p.mat === 'ZE24' && p.mark) === 43 && c(p => p.mat === 'ZE23' && p.mark) === 66, `台本の画像 ${c(p => p.hasDaihon)}（14 + 13 + 県模試 第4回 1 + 第5回 1 = 29）／マークのある問題 2024 ${c(p => p.mat === 'ZE24' && p.mark)}（43）・2023 ${c(p => p.mat === 'ZE23' && p.mark)}（66）`);
       try { t = t0(); const st = await api('adminStudents'); add('生徒の様子', true, `${st.students.length} 人（${ms(t)} ms）`); } catch (e) { add('生徒の様子', false, e.message); }
       add('試作の行', !a.oldRows, a.oldRows ? `${a.oldRows} 行残っています（resetTrial を実行してください）` : '残っていません');
