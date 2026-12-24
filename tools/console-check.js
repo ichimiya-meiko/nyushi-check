@@ -1,5 +1,5 @@
 /*
- * 入試問題チェック 動作確認スクリプト（v16 用。サーバー（GAS）は v10）
+ * 入試問題チェック 動作確認スクリプト（v17 用。サーバー（GAS）は v10）
  *
  * 使い方
  *   1. Chrome で入試問題チェックを開き、ログインする（教室長でも、テスト生徒 T01 でもよい）。
@@ -22,6 +22,8 @@
  *   ・v4：本冊（241問・21単元・レベル ◎85 ○63 △44 ▲49・小問468）がそろっているか。1番の問題と答え・解説の画像がとどくか
  *   ・v6：全国精選2025 本冊・公立編（229問・21単元・レベル ◎65 ○76 △38 ▲50・小問451）がそろっているか。229番の画像がとどくか
  *   ・v5：本冊の1単元ぶん（26〜30番）の画像が、理由つきで全部とどくか（とどかない問題があれば、その理由を出す）
+ *   ・v17：大予想模試2025 第1回（英進館。国語5・数学6・英語4・社会6 の大問、小問130。理科なし・英語のリスニングなし）。
+ *         小問ごとの難易度 A・B・C（小問レベル 1・2・3）、満点（国語・数学・社会 50点、英語 38点）、目標点の仕組み（TARGET_MATS・isTgt・tgtOn）、画像
  *   ・v16：県模試2025 第5回（国語5・数学6・英語5・理科8・社会6 の大問、小問190）。教科ごとの満点（50点。理科は小問の合計55で、5〜8から3題）、
  *         解答用紙（第4回とあわせて11枚）、英語のリスニングページと放送文、セクション名「第5回（1月11日）」
  *   ・v15：問題用紙を開く仕組み（openSet・startLoad・elapsed など）が画面にそろっているか（v14 で消えて、問題用紙が開かなかったため）
@@ -49,7 +51,7 @@
     if (typeof S === 'undefined' || typeof api !== 'function') { console.error('入試問題チェックの画面で実行してください。'); return; }
     if (!S.auth) { console.error('先にログインしてください。'); return; }
     const role = S.auth.role;
-    add('画面の版', VERSION === 16, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
+    add('画面の版', VERSION === 17, `index.html v${VERSION}（GAS v${SERVER_VERSION} 用）／ ${role === 'admin' ? '教室長' : '生徒 ' + S.auth.studentId} でログイン中`);
     const saved = lsGet(LOGIN_KEY) || {};
     add('ログインを覚えている', !!(saved.auth && saved.auth.token && saved.classCode), saved.auth && saved.auth.token ? '次から自動で入ります' : 'この端末には覚えていません');
 
@@ -198,6 +200,27 @@
     const k5Mat = list.materials.find(m => m.mat === 'KM25' && m.sec === '5K');
     add('県模試2025 第5回', Object.keys(k5Want).every(k => k5(k).length === k5Want[k][0] && k5(k).reduce((a, p) => a + p.sub, 0) === k5Want[k][1] && k5Pts(k) === k5Want[k][2]) && k5Sel.length === 4 && k5Sel.every(p => /3\s*題/.test(p.sel)) && !!k5Mat && k5Mat.secName === '第5回（1月11日）',
       Object.keys(k5Want).map(k => `${k} ${k5(k).length}問・小問${k5(k).reduce((a, p) => a + p.sub, 0)}・${k5Pts(k)}点`).join(' ／ ') + `・理科の選択 ${k5Sel.length}問「${k5Sel[0] ? k5Sel[0].sel : 'なし'}」（5〜8 から3題で50点）・${k5Mat ? k5Mat.secName : 'セクションなし'}`);
+    /* v17：大予想模試2025 第1回（目標点で解き直しを選ぶ） */
+    const dy = list.problems.filter(p => p.mat === 'DY25'), dyS = k => dy.filter(p => p.sec === '1' + k);
+    const dyWant = { K: [5, 35, 50, '18,14,3'], S: [6, 28, 50, '15,10,3'], E: [4, 20, 38, '1,13,6'], C: [6, 47, 50, '17,29,1'] };
+    const dyLv = k => [1, 2, 3].map(n => dyS(k).reduce((a, p) => a + (p.subLv || []).filter(v => v === n).length, 0)).join(',');
+    const dyPts = k => dyS(k).reduce((a, p) => a + (p.subPts || []).reduce((x, y) => x + y, 0), 0);
+    const dyMat = list.materials.find(m => m.mat === 'DY25' && m.sec === '1K');
+    add('大予想模試2025 第1回', Object.keys(dyWant).every(k => dyS(k).length === dyWant[k][0] && dyS(k).reduce((a, p) => a + p.sub, 0) === dyWant[k][1] && dyPts(k) === dyWant[k][2] && dyLv(k) === dyWant[k][3]) && !dy.some(p => p.subPos) && !!dyMat && dyMat.secName === '第1回',
+      Object.keys(dyWant).map(k => `${k} ${dyS(k).length}問・小問${dyS(k).reduce((a, p) => a + p.sub, 0)}・${dyPts(k)}点・A,B,C=${dyLv(k)}`).join(' ／ ') + `（国語 5問35・数学 6問28・英語 4問20（38点）・社会 6問47、A,B,C は ${Object.values(dyWant).map(x => x[3]).join(' / ')}）・${dyMat ? dyMat.matName + ' ' + dyMat.secName : 'セクションなし'}`);
+    { const need = ['isTgt', 'tgtOn', 'myTgt', 'tgtButtons', 'vTgtPick', 'tgtLabel'];
+      const miss = need.filter(n => { try { return typeof eval(n) !== 'function'; } catch (e) { return true; } });
+      let ok = miss.length === 0 && typeof TARGET_MATS !== 'undefined' && TARGET_MATS.includes('DY25');
+      add('目標点の仕組み', ok, ok ? `${need.length} 個そろっています（目標 20点＝A・30点＝A,B・40点＝A,B,C）` : 'ありません：' + (miss.join('・') || 'TARGET_MATS')); }
+    if (dy.length) {
+      t = t0();
+      try {
+        const ids = ['DY25-1K-003', 'DY25-1S-002', 'DY25-1E-002', 'DY25-1C-006'];
+        ids.forEach(id => { if (!IMG.get(id)) IMGERR.delete(id); });
+        await loadImages(ids); const a = await api('getAnswers', { ids });
+        add('大予想模試の画像', ids.every(id => IMG.get(id)) && a.answers.every(x => x.kaisetsu), `国語3・数学2・英語2・社会6 の問題 ${ids.filter(id => IMG.get(id)).length}/4・答えと解説 ${a.answers.filter(x => x.kaisetsu).length}/4（${ms(t)} ms）`);
+      } catch (e) { add('大予想模試の画像', false, e.message); }
+    }
     const ke = km.find(p => p.id === 'KM25-4E-001'), ke5 = km.find(p => p.id === 'KM25-5E-001');
     add('県模試 英語のリスニング', !!ke && ke.audio === 'https://www.kumazemi.jp/kenmoshi/' && !!ke5 && ke5.audio === 'https://www.kumazemi.jp/kenmoshi/', `第4回 ${ke ? ke.audio || 'ページなし' : '問題がありません'}／第5回 ${ke5 ? ke5.audio || 'ページなし' : '問題がありません'}`);
     if (km.length) {
@@ -275,7 +298,7 @@
       t = t0();
       const a = await api('adminProblems');
       const c = f => a.problems.filter(f).length;
-      add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 + 29 + 30, `（これまでの 1728 ＋ 県模試 第4回 29 ＋ 第5回 30 ＝ 1787 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
+      add('教室長の問題一覧', c(p => p.ready) === 416 + 241 + 229 + 107 + 110 + 354 + 136 + 135 + 29 + 30 + 21, `（これまでの 1787 ＋ 大予想模試 第1回 21 ＝ 1808 なら全部）登録 ${a.problems.length}／生徒に出る ${c(p => p.ready)}／問題画像 ${c(p => p.hasImage)}／教材の解説 ${c(p => p.hasKaisetsu)}／AI解説 ${c(p => p.hasAI)}（${ms(t)} ms）`);
       add('英語の台本・マーク', c(p => p.hasDaihon) === 29 && c(p => p.mat === 'ZE24' && p.mark) === 43 && c(p => p.mat === 'ZE23' && p.mark) === 66, `台本の画像 ${c(p => p.hasDaihon)}（14 + 13 + 県模試 第4回 1 + 第5回 1 = 29）／マークのある問題 2024 ${c(p => p.mat === 'ZE24' && p.mark)}（43）・2023 ${c(p => p.mat === 'ZE23' && p.mark)}（66）`);
       try { t = t0(); const st = await api('adminStudents'); add('生徒の様子', true, `${st.students.length} 人（${ms(t)} ms）`); } catch (e) { add('生徒の様子', false, e.message); }
       add('試作の行', !a.oldRows, a.oldRows ? `${a.oldRows} 行残っています（resetTrial を実行してください）` : '残っていません');
